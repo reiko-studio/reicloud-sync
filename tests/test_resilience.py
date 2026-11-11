@@ -187,3 +187,39 @@ class ResilienceTests(unittest.TestCase):
         self.assertFalse(lock.exists())
         self.assertFalse((self.local / 'remote.txt').exists())
         self.assertEqual(self.snapshot(self.local), self.snapshot(self.remote))
+
+    def test_move_failure_resumes_from_backup_without_resurrecting_old_path(self):
+        self.initialize()
+        old = self.remote / 'old-project'
+        old.mkdir()
+        (old / 'code.py').write_text('important contents')
+        self.assertSuccess('sync', 'test')
+        self.assertSuccess('sync', 'test')
+        success = self.saved_status()['last_success']
+        original = self.run_local
+
+        def move_during_sync(paths, *args, **kwargs):
+            if args[0] == 'bisync':
+                projects = self.remote / 'projects'
+                projects.mkdir()
+                old.rename(projects / 'project')
+                # Model rclone's critical-error invalidation after the source
+                # vanishes during apply. Keep its real -old backup untouched.
+                for listing in (self.directory / 'bisync').glob('*.lst'):
+                    listing.rename(listing.with_name(listing.name + '-err'))
+                raise subprocess.CalledProcessError(
+                    7, ['rclone'], stderr='ERROR : old-project/src: error reading source directory: directory not found')
+            return original(paths, *args, **kwargs)
+
+        with patch('reicloud_sync.cli.rclone', side_effect=move_during_sync):
+            self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        state = self.saved_status()
+        self.assertEqual(state['failure_kind'], 'source_changed')
+        self.assertEqual(state['phase'], 'retryable_error')
+        self.assertTrue(state['automatic_retry'])
+        self.assertEqual(state['last_success'], success)
+        self.assertSuccess('sync', 'test')
+        self.assertFalse((self.local / 'old-project').exists())
+        self.assertFalse((self.remote / 'old-project').exists())
+        self.assertEqual((self.local / 'projects' / 'project' / 'code.py').read_text(), 'important contents')
+        self.assertEqual(self.snapshot(self.local), self.snapshot(self.remote))
