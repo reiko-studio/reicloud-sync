@@ -98,7 +98,15 @@ The reserved `.reicloud-sync-access` file must remain in both roots.
 The deletion limit is 50% on either side. For intended larger deletions, review
 `sync NAME --dry-run --max-delete 100`, then apply with the same limit. This does
 not reset history or disable access checks. Retryable failures permit another
-sync; critical failures and interruptions require explicit recovery:
+sync. Since 0.1.3, normal syncs use rclone resilience, backup-listing recovery
+and a two-minute renewable lock lease. Interrupted syncs and temporary provider
+failures can retry with backoff when saved snapshots are available. Rclone
+validates those snapshots before proceeding. A successful shutdown alone does
+not update the last-success timestamp.
+
+Status reports the failure category, rclone exit code, automatic retry decision
+and a redacted diagnostic. Safety failures, unsupported filenames and failures
+without usable history require attention. Use explicit recovery when needed.
 
 ```sh
 reicloud recover workspace-dropbox --dry-run --prefer local
@@ -127,8 +135,15 @@ are staged and sync waits for explicit application/rebuilding of selection
 history. Preview competing versions and possible reappearance of deleted files.
 For new pairs, exclusions take effect during initialization.
 
-Managed workspace exclusions are shown separately and cannot be removed. The
-access marker is always included. No user exclusion rules are enabled by default.
+Managed exclusions are shown separately and cannot be removed. Workspace
+jobs exclude `/.reicloud-computers/**`. Dropbox jobs also exclude `~*.tmp`,
+`~$*`, `.~*`, `desktop.ini`, `.dropbox` and `.dropbox.attr` at any depth.
+These provider rules prevent known unsupported temporary files from aborting
+sync. The access marker is always included. User rules are additional to the
+managed rules. Existing files matching exclusions remain in place.
+
+Introducing managed rules changes the selection of an initialized job. Follow
+the [0.1.3 upgrade steps](#upgrading-to-013) before resuming it.
 
 ## Runner and service
 
@@ -303,3 +318,50 @@ the [installation steps](../README.md#install). Run
 `reicloud service install --watch` and `reicloud service start` from the
 installed command to pick up the new tool environment. Keep the previous
 wheel if you want to roll back.
+
+
+## Upgrading to 0.1.3
+
+Stop the service before replacing the installed wheel. Use the
+[upgrade procedure](#upgrade-or-roll-back) to select rpy or uv and reinstall the
+service from the new tool environment. Complete the selection review below
+before starting the service. Repeat on each computer.
+
+Version 0.1.3 adds managed Dropbox exclusions. Previously initialized jobs will
+show `Exclusion changes pending: True`. This is an explicit selection upgrade,
+including jobs with no user exclusions. Inspect and preview each job.
+
+```sh
+reicloud exclusions workspace-dropbox
+reicloud exclusions workspace-dropbox --apply --prefer remote --dry-run
+```
+
+The example chooses remote versions for differing same-path files. Choose
+`--prefer local` if that matches your intended versions. Applying selections
+rebuilds history and combines unique files. It may restore previously deleted
+files. In particular, finish pending moves and preserve old-path remnants
+outside the workspace before applying if they should stay out of the cloud.
+
+After reviewing the preview, apply the same preference and verify a normal
+sync preview before starting the service.
+
+```sh
+reicloud exclusions workspace-dropbox --apply --prefer remote
+reicloud sync workspace-dropbox --dry-run
+reicloud service start
+reicloud status workspace-dropbox
+```
+
+Use `reicloud list` to identify external jobs that also need the selection
+upgrade. Configuration and pair formats remain version 3.
+
+The recovery flags protect future sync runs. Older failures may lack backup
+snapshots. If no selection upgrade is pending, an old failed sync can be
+inspected with `reicloud sync NAME --retry --dry-run`. If the required snapshots
+are missing or invalid, explicit reviewed recovery is still needed.
+
+Moving a remote directory can make a listing stale while it is being applied.
+The runner retries a missing child directory when recoverable snapshots remain.
+Missing roots, access-marker failures and integrity failures still stop
+automatic retries. A lock from an interrupted run is left for rclone to release
+or expire, with scheduled backoff while it remains valid.

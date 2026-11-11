@@ -30,7 +30,7 @@ is planned.
 **Requirements**
 
 * Python 3.14 or newer
-* `rclone` (tested on v1.75.2) on your PATH
+* `rclone` 1.75.2 or newer on your PATH (0.1.3 tests use v1.76.0)
 * `systemd` for the background service
 
 **Installation**
@@ -50,13 +50,13 @@ example filename with the wheel you downloaded or built.
 **With rpy**
 
 ```sh
-rpy tool install ./reicloud_sync-0.1.2-py3-none-any.whl --python python3.14
+rpy tool install ./reicloud_sync-0.1.3-py3-none-any.whl --python python3.14
 ```
 
 **With uv**
 
 ```sh
-uv tool install ./reicloud_sync-0.1.2-py3-none-any.whl --python 3.14
+uv tool install ./reicloud_sync-0.1.3-py3-none-any.whl --python 3.14
 ```
 
 Both commands install `reicloud` into an isolated tool environment. Check the
@@ -69,6 +69,9 @@ reicloud doctor
 If the shell can't find `reicloud`, add the tool executable directory to your
 PATH. rpy uses `~/.local/bin`. For uv, run `uv tool update-shell` and open a new
 shell.
+
+Upgrading an existing installation? Follow the [0.1.3 upgrade steps](docs/usage.md#upgrading-to-013)
+to review the new managed exclusions.
 
 ## Set up your first workspace
 
