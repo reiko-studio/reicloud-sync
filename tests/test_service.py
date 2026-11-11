@@ -26,6 +26,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('ExecStart=', output)
         self.assertIn('KillMode=mixed', output)
+        self.assertIn('Type=exec', output)
         self.assertFalse(unit_path(self.paths).exists())
         systemctl.assert_not_called()
 
@@ -37,6 +38,8 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(len(systemctl.call_args_list), 2)
             self.assertEqual(self.invoke('service', 'start')[0], 0)
             self.assertEqual(systemctl.call_args.args, ('start', unit_name(self.paths)))
+            self.assertEqual(self.invoke('service', 'restart')[0], 0)
+            self.assertEqual(systemctl.call_args.args, ('restart', unit_name(self.paths)))
             self.assertEqual(self.invoke('service', 'stop')[0], 0)
             self.assertEqual(systemctl.call_args.args, ('stop', unit_name(self.paths)))
         self.assertIn(str(self.paths.config), unit_path(self.paths).read_text())

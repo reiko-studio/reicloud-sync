@@ -83,3 +83,35 @@ class TrayQtTests(unittest.TestCase):
                 with patch('reicloud_sync.tray.QSystemTrayIcon.isSystemTrayAvailable', return_value=False):
                     with self.assertRaisesRegex(ConfigError, 'No system tray'):
                         run_tray(Paths.discover())
+
+    def test_status_reader_follows_replaced_tool_launcher(self):
+        import json
+        import sys
+        from PySide6.QtCore import QEventLoop, QTimer
+
+        stable = self.root / 'reicloud'
+        first = self.root / 'first'
+        second = self.root / 'second'
+        for script in (first, second):
+            payload = json.dumps([{'name': script.name, 'phase': 'ready', 'runner_active': False}])
+            script.write_text(f'#!{sys.executable}\nprint({payload!r})\n')
+            script.chmod(0o755)
+        stable.symlink_to(first)
+        with patch('reicloud_sync.tray.current_command', return_value=[str(stable)]):
+            monitor = self.monitor()
+        for expected in ('first', 'second'):
+            if expected == 'second':
+                stable.unlink()
+                stable.symlink_to(second)
+                first.unlink()
+            loop = QEventLoop()
+            timeout = QTimer()
+            timeout.setSingleShot(True)
+            timeout.timeout.connect(loop.quit)
+            monitor.process.finished.connect(loop.quit)
+            monitor.refresh()
+            timeout.start(5000)
+            loop.exec()
+            timeout.stop()
+            monitor.process.finished.disconnect(loop.quit)
+            self.assertEqual(monitor.snapshot.jobs[0].name, expected)

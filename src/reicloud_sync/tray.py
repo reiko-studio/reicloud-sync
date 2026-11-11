@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .config import ConfigError
 from .logging import get_cli_logger
+from .runtime import current_command
 from .tray_status import LABELS, TraySnapshot, summarize
 
 COLORS = {
@@ -66,6 +67,9 @@ class TrayMonitor(QObject):
     def __init__(self, paths, app):
         super().__init__(app)
         self.paths = paths
+        # Capture the stable launcher name while this installation is active.
+        # Following that same link on later polls survives a tool reinstall.
+        self.command = current_command()
         self.app = app
         self.tray = QSystemTrayIcon(self)
         self.menu = QMenu()
@@ -128,10 +132,10 @@ class TrayMonitor(QObject):
     def refresh(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
-        # The same interpreter and explicit paths keep this observer on its
+        # The selected launcher and explicit paths keep this observer on its
         # own profile even if PATH or the ambient rclone environment changes.
-        self.process.start(sys.executable, ['-m', 'reicloud_sync', '--config-dir',
-                                           str(self.paths.config), 'status', '--json'])
+        self.process.start(self.command[0], [*self.command[1:], '--config-dir',
+                                            str(self.paths.config), 'status', '--json'])
         self.timeout.start(5000)
 
     def finished(self, code, exit_status):
