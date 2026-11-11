@@ -21,7 +21,7 @@ class ResilienceTests(unittest.TestCase):
     def test_listing_server_error_retries_without_resync(self):
         self.initialize()
         success = self.saved_status()['last_success']
-        diagnostic = ('INFO : Checking access health\n'
+        diagnostic = ('INFO : lock file renewed for 2m\nINFO : Checking access health\n'
                       'ERROR : error reading source directory: <title>Dropbox - 500</title>\n'
                       'ERROR : Bisync aborted. Error is retryable without --resync due to --resilient mode.')
         original = self.run_local
@@ -155,3 +155,35 @@ class ResilienceTests(unittest.TestCase):
         self.assertNotIn('secret', str(state))
         self.assertLessEqual(len(state['diagnostic']), 1000)
         self.assertIn('file.txt', state['diagnostic'])
+
+
+    def test_lock_lease_is_respected_then_recovery_uses_backup(self):
+        import json
+        from datetime import datetime, timedelta, timezone
+
+        self.initialize()
+        self.assertSuccess('sync', 'test')
+        workdir = self.directory / 'bisync'
+        listing = next(workdir.glob('*.path1.lst'))
+        lock = listing.with_name(listing.name.removesuffix('.path1.lst') + '.lck')
+        # A future lease must not be removed, even though our Reicloud flock
+        # is free. Rclone itself determines when the lease has expired.
+        lease = {
+            'Session': str(lock.with_suffix('')),
+            'PID': '99999999',
+            'TimeRenewed': datetime.now(timezone.utc).isoformat(),
+            'TimeExpires': (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+        }
+        lock.write_text(json.dumps(lease))
+        before = lock.read_bytes()
+        self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        self.assertEqual(lock.read_bytes(), before)
+        self.assertEqual(self.saved_status()['failure_kind'], 'locked')
+        self.assertTrue(self.saved_status()['automatic_retry'])
+        lease['TimeExpires'] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        lock.write_text(json.dumps(lease))
+        (self.remote / 'remote.txt').unlink()
+        self.assertSuccess('sync', 'test')
+        self.assertFalse(lock.exists())
+        self.assertFalse((self.local / 'remote.txt').exists())
+        self.assertEqual(self.snapshot(self.local), self.snapshot(self.remote))

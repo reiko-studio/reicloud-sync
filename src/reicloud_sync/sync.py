@@ -154,9 +154,15 @@ def failure_policy(error, *, preflight=False):
     # These must win over network keywords elsewhere in the same diagnostic.
     # In particular, "Checking access health" is routine INFO output, not a
     # failed access test. Matching it used to mask the real transfer error.
+    if 'prior lock file found:' in text:
+        # Rclone enforces the lease; we only schedule another attempt. Never
+        # unlink a lock, including one owned by a standalone rclone process.
+        return 'locked', True
     safety = ('too many deletes', 'safety abort', 'access test failed',
               'check file check failed', 'failed to find any files named',
-              'all files have changed', 'all files were changed', 'lock file',
+              'all files have changed', 'all files were changed',
+              'cannot create lock file', 'cannot remove lockfile',
+              'error renewing lock file', 'error encoding json to lock file',
               'integrity', 'out of sync', 'cannot read prior listing')
     if any(word in text for word in safety):
         return 'safety', False
@@ -203,6 +209,7 @@ def record_failure(directory, state, error, operation, *, preflight=False):
     detail = failure_detail(error)
     summaries = {
         'transient': 'Provider or network request failed.',
+        'locked': 'Rclone is waiting for an existing bisync lock to expire or be released.',
         'source_changed': 'A source directory disappeared during sync.',
         'unsupported_name': 'The provider rejected a file name.',
         'interrupted': 'Sync was interrupted before completion.',
