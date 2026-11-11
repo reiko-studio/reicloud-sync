@@ -248,7 +248,7 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
             if operation == 'sync' and read_control(directory)['paused'] and not dry_run:
                 raise ConfigError(f'Pair {name} is paused. Run reicloud resume {name} first.')
             if pending(pair, state) and operation in ('sync', 'recover'):
-                raise ConfigError(f'Exclusions changed. Preview and apply with reicloud exclusions {name} --apply --prefer local --dry-run.')
+                raise ConfigError(f'Exclusions changed, including any new provider rules. Inspect with reicloud exclusions {name}, then preview with reicloud exclusions {name} --apply --prefer local --dry-run. Rebuilding history combines unique files and may restore deletions; choose the preference deliberately.')
             if operation == 'filters' and state['phase'] == 'uninitialized':
                 raise ConfigError('Pair is uninitialized. Rules will be applied by init.')
             if operation == 'filters' and not pending(pair, state):

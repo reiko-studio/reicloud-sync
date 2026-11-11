@@ -190,6 +190,12 @@ class Runner:
                     self.failures.pop(key, None)
                     self.due.pop(key, None)
                 if state.get('filters_pending'):
+                    # New managed rules also change the selection. Existing
+                    # baselines need the same deliberate preview/application
+                    # as user rules, and should not stall without an alert.
+                    attention(self.paths, pair, dict(
+                        state, failure_kind='selection_changed',
+                        error='Exclusions changed; preview and apply them before syncing.'))
                     continue
                 if state['active']:
                     watched.append(pair)

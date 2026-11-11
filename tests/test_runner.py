@@ -6,6 +6,7 @@ import json
 
 import test_setup
 from reicloud_sync.config import Paths, ConfigError
+from reicloud_sync.exclusions import fingerprint, selection
 from reicloud_sync.pairs import find_pair, edit_pairs
 from reicloud_sync.runner import Runner, runner_lock
 from reicloud_sync.sync import state_dir, write_state, set_paused, read_control, pair_lock, failure_policy
@@ -43,7 +44,8 @@ class RunnerTests(unittest.TestCase):
         if phase != 'uninitialized':
             directory = state_dir(self.paths, pair)
             directory.mkdir(parents=True)
-            write_state(directory, {'phase': phase, 'last_success': None})
+            write_state(directory, {'phase': phase, 'last_success': None,
+                                    'filters_hash': fingerprint(selection(pair))})
         return pair
 
     def test_each_pair_uses_its_interval_from_completion(self):
@@ -134,6 +136,7 @@ class RunnerTests(unittest.TestCase):
         directory = state_dir(self.paths, pair)
         self.runner.tick()
         write_state(directory, {'phase': 'retryable_error', 'last_success': None,
+                                'filters_hash': fingerprint(selection(pair)),
                                 'automatic_retry': True, 'error': 'network', 'finished': 'one'})
         self.started[-1][1].code = 1
         self.runner.tick()
@@ -151,7 +154,8 @@ class RunnerTests(unittest.TestCase):
         self.time = 90
         self.runner.tick()
         self.assertEqual(len(self.started), 3)
-        write_state(directory, {'phase': 'ready', 'last_success': 'success'})
+        write_state(directory, {'phase': 'ready', 'last_success': 'success',
+                                'filters_hash': fingerprint(selection(pair))})
         self.started[-1][1].code = 0
         self.runner.tick()
         self.time = 95
@@ -164,6 +168,7 @@ class RunnerTests(unittest.TestCase):
         self.pair('healthy', interval=1)
         self.runner.tick()
         write_state(state_dir(self.paths, broken), {'phase': 'retryable_error',
+                    'filters_hash': fingerprint(selection(broken)),
                     'last_success': None, 'automatic_retry': False, 'error': 'too many deletes'})
         self.started[0][1].code = 1
         self.started[1][1].code = 0
@@ -221,6 +226,7 @@ class RunnerTests(unittest.TestCase):
         pair = self.pair('network')
         self.runner.tick()
         write_state(state_dir(self.paths, pair), {'phase': 'retryable_error',
+                    'filters_hash': fingerprint(selection(pair)),
                     'last_success': None, 'automatic_retry': True, 'finished': 'failed'})
         self.started[-1][1].code = 1
         self.runner.tick()

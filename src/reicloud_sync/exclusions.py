@@ -8,6 +8,11 @@ from .pairs import edit_pairs
 
 ACCESS_MARKER = '.reicloud-sync-access'
 
+# Dropbox rejects these temporary/metadata names even on a filesystem where
+# they are valid. Keep the rules narrow: .git, dotfiles and arbitrary *.tmp
+# files can be real user data. These patterns apply at every directory depth.
+DROPBOX_EXCLUSIONS = ('~*.tmp', '~$*', '.~*', 'desktop.ini', '.dropbox', '.dropbox.attr')
+
 
 def validate_patterns(patterns):
     if not isinstance(patterns, (list, tuple)):
@@ -28,7 +33,11 @@ def fingerprint(patterns):
 
 
 def managed_patterns(pair):
-    return ('/.reicloud-computers/**',) if pair.kind == 'workspace' else ()
+    # All transfer entry points currently enforce the Dropbox backend through
+    # require_dropbox(), including connections with user-chosen names. Do not
+    # infer a backend from a connection name when adding future providers.
+    namespace = ('/.reicloud-computers/**',) if pair.kind == 'workspace' else ()
+    return namespace + DROPBOX_EXCLUSIONS
 
 
 def selection(pair):
@@ -41,9 +50,6 @@ def pending(pair, state):
 
 
 def filter_arguments(workdir, pair, state, operation):
-    # Old unfiltered histories can keep syncing until the user changes selection.
-    if not selection(pair) and 'filters_hash' not in state and operation == 'sync':
-        return []
     file = workdir / 'filters.txt'
     file.write_text(filter_text(selection(pair)), encoding='utf-8')
     return ['--filters-file', str(file)]

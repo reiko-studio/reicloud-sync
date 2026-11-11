@@ -8,6 +8,7 @@ from reicloud_sync.config import Paths
 from reicloud_sync.pairs import find_pair
 from reicloud_sync.watching import WatchManager
 from reicloud_sync.sync import state_dir, write_state
+from reicloud_sync.exclusions import fingerprint, selection
 
 
 class WatchTests(unittest.TestCase):
@@ -95,6 +96,7 @@ class WatchSchedulingTests(unittest.TestCase):
         self.runner.watcher = watcher
         self.runner.tick()
         write_state(state_dir(self.paths, pair), {'phase': 'retryable_error',
+                    'filters_hash': fingerprint(selection(pair)),
                     'last_success': None, 'automatic_retry': True})
         self.started[-1][1].code = 1
         self.runner.tick()

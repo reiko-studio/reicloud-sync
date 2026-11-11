@@ -65,12 +65,58 @@ class ExclusionTests(unittest.TestCase):
         self.assertEqual(self.invoke('exclude', 'test', 'bad\nrule')[0], 1)
         self.assertEqual(file.read_bytes(), before)
 
-    def test_legacy_unfiltered_state_can_keep_syncing(self):
+    def test_legacy_unfiltered_state_requires_explicit_provider_rule_application(self):
         self.initialize()
         state = read_state(self.directory)
         state.pop('filters_hash')
         write_state(self.directory, state)
         for file in (self.directory / 'bisync').glob('filters.txt*'):
             file.unlink()
+        self.assertTrue(self.saved_status()['filters_pending'])
+        self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        self.assertSuccess('exclusions', 'test', '--apply', '--prefer', 'local', '--dry-run')
+        self.assertTrue(self.saved_status()['filters_pending'])
+        self.assertSuccess('exclusions', 'test', '--apply', '--prefer', 'local')
+        self.assertFalse(self.saved_status()['filters_pending'])
         self.assertSuccess('sync', 'test')
+
+
+    def test_managed_temporary_rules_apply_at_all_depths_and_keep_real_files(self):
+        for root in (self.local, self.remote):
+            folder = root / 'slides'
+            folder.mkdir()
+            for name in ('.~talk.pptx', '~$talk.pptx', '~scratch.tmp'):
+                (folder / name).write_text('editor bookkeeping')
+            for name in ('talk.pptx', 'research.tmp', '.hidden'):
+                (folder / name).write_text(str(root))
+        self.assertSuccess('init', 'test', '--prefer', 'local')
+        managed = self.saved_status()['managed_exclusions']
+        self.assertIn('.~*', managed)
+        self.assertIn('~$*', managed)
+        (self.local / 'slides' / '.~another.pptx').write_text('keep only here')
+        (self.remote / 'slides' / '~$remote.pptx').write_text('keep only there')
+        self.assertSuccess('sync', 'test')
+        self.assertFalse((self.remote / 'slides' / '.~another.pptx').exists())
+        self.assertFalse((self.local / 'slides' / '~$remote.pptx').exists())
+        for name in ('.~talk.pptx', '~$talk.pptx', '~scratch.tmp'):
+            self.assertEqual((self.local / 'slides' / name).read_text(), 'editor bookkeeping')
+            self.assertEqual((self.remote / 'slides' / name).read_text(), 'editor bookkeeping')
+        for name in ('talk.pptx', 'research.tmp', '.hidden'):
+            self.assertEqual((self.local / 'slides' / name).read_bytes(),
+                             (self.remote / 'slides' / name).read_bytes())
+
+    def test_upgrade_stages_provider_rules_without_changing_existing_history(self):
+        from reicloud_sync.exclusions import fingerprint
+        self.initialize()
+        state = read_state(self.directory)
+        state['filters_hash'] = fingerprint(())
+        write_state(self.directory, state)
+        before = self.snapshot(self.directory)
+        self.assertTrue(self.saved_status()['filters_pending'])
+        self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        self.assertEqual(before, self.snapshot(self.directory))
+        self.assertSuccess('exclusions', 'test', '--apply', '--prefer', 'local', '--dry-run')
+        self.assertEqual(before, self.snapshot(self.directory))
+        self.assertSuccess('exclusions', 'test', '--apply', '--prefer', 'local')
+        self.assertFalse(self.saved_status()['filters_pending'])
         self.assertSuccess('sync', 'test')
