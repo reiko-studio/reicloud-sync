@@ -1,0 +1,85 @@
+"""Optional offscreen Qt checks for rendering and asynchronous status polling."""
+
+import importlib.util
+import unittest
+from unittest.mock import patch
+
+import test_setup
+
+HAS_QT = importlib.util.find_spec('PySide6') is not None
+
+
+@unittest.skipUnless(HAS_QT, 'Install the tray extra to run Qt tests')
+class TrayQtTests(unittest.TestCase):
+    setUp = test_setup.SetupTests.setUp
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def monitor(self):
+        from reicloud_sync.config import Paths
+        from reicloud_sync.tray import TrayMonitor
+        paths = Paths.discover()
+        paths.initialize()
+        monitor = TrayMonitor(paths, self.app)
+        self.addCleanup(monitor.close)
+        return monitor
+
+    def test_every_state_renders_at_small_and_large_sizes(self):
+        from reicloud_sync.tray import status_icon, COLORS
+        for state in COLORS:
+            icon = status_icon(state)
+            for size in (16, 22, 32, 64):
+                with self.subTest(state=state, size=size):
+                    pixmap = icon.pixmap(size, size)
+                    self.assertFalse(pixmap.isNull())
+                    self.assertGreater(pixmap.width(), 0)
+
+    def test_poll_reads_cli_without_creating_sync_history(self):
+        from PySide6.QtCore import QEventLoop, QTimer
+        monitor = self.monitor()
+        loop = QEventLoop()
+        deadline = QTimer()
+        deadline.setSingleShot(True)
+        deadline.timeout.connect(loop.quit)
+        monitor.process.finished.connect(loop.quit)
+        monitor.refresh()
+        deadline.start(5000)
+        loop.exec()
+        deadline.stop()
+        self.assertEqual(monitor.snapshot.title, 'No sync jobs configured')
+        self.assertFalse((monitor.paths.state / 'pairs').exists())
+
+    def test_menu_has_read_only_status_and_quit(self):
+        from reicloud_sync.tray_status import summarize
+        monitor = self.monitor()
+        monitor.update(summarize([dict(name='notes', phase='ready', runner_active=True,
+                                       filters_pending=True)]))
+        self.assertEqual(monitor.snapshot.state, 'attention')
+        actions = monitor.menu.actions()
+        self.assertFalse(actions[0].isEnabled())
+        details = actions[1].menu().actions()
+        self.assertTrue(all(not action.isEnabled() for action in details))
+        self.assertEqual(actions[-1].text(), 'Quit status indicator')
+        self.assertTrue(actions[-1].isEnabled())
+
+    def test_no_display_fails_before_constructing_qapplication(self):
+        from reicloud_sync.config import ConfigError, Paths
+        from reicloud_sync.tray import run_tray
+        with patch.dict('os.environ', {'DISPLAY': '', 'WAYLAND_DISPLAY': ''}):
+            with patch('reicloud_sync.tray.QApplication') as application:
+                with self.assertRaisesRegex(ConfigError, 'graphical desktop'):
+                    run_tray(Paths.discover())
+                application.assert_not_called()
+
+
+    def test_missing_tray_host_has_actionable_error(self):
+        from reicloud_sync.config import ConfigError, Paths
+        from reicloud_sync.tray import run_tray
+        with patch.dict('os.environ', {'DISPLAY': ':test'}):
+            with patch('reicloud_sync.tray.QApplication', return_value=self.app):
+                with patch('reicloud_sync.tray.QSystemTrayIcon.isSystemTrayAvailable', return_value=False):
+                    with self.assertRaisesRegex(ConfigError, 'No system tray'):
+                        run_tray(Paths.discover())

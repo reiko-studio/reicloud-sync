@@ -108,6 +108,8 @@ def main(argv=None):
     config = commands.add_parser("config", help="Inspect configuration without displaying credentials")
     config.add_argument("action", choices=["paths", "check"])
     config.add_argument("--json", action="store_true")
+    commands.add_parser("tray", help="Show an optional read-only Qt tray indicator",
+                        description="Show sync status in the desktop tray. Requires the optional tray extra (PySide6).")
     commands.add_parser("doctor", help="Check configuration and rclone availability")
     login = commands.add_parser("login", help="Connect Dropbox through rclone's browser OAuth")
     login.add_argument("provider", nargs="?", metavar="REMOTE")
@@ -203,6 +205,12 @@ def main(argv=None):
     logger = get_cli_logger()
     paths = Paths.discover(args.config_dir)
     try:
+        if args.command == 'tray':
+            try:
+                from .tray import run_tray
+            except ImportError as error:
+                raise ConfigError('The tray requires PySide6. Install the wheel with its [tray] extra. ' + str(error)) from None
+            return run_tray(paths)
         if args.command == "config" and args.action == "paths":
             data = {"config_dir": str(paths.config), "config_file": str(paths.settings),
                     "rclone_config": str(paths.credentials), "state_dir": str(paths.state),
