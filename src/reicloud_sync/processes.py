@@ -8,7 +8,7 @@ import threading
 from .activity import current_recorder, sanitize
 
 
-def run_locked(command, environment, capture, lock_fd, *, bisync=False):
+def run_locked(command, environment, capture, lock_fd):
     recent = deque(maxlen=200)
     recorder = current_recorder()
     with subprocess.Popen(command, env=environment, text=True, stderr=subprocess.PIPE,
@@ -34,9 +34,11 @@ def run_locked(command, environment, capture, lock_fd, *, bisync=False):
                 process.kill()
                 process.wait()
                 raise KeyboardInterrupt() from None
-            if process.returncode != 0 or not bisync:
-                raise
-            output = None
+            # Clean shutdown is not proof that a full sync completed. Rclone
+            # can exit zero while still listing, before applying any changes.
+            # Preserve cancellation so the next run resumes saved history and
+            # last_success continues to mean a completed synchronization.
+            raise
         finally:
             reader.join()
         if process.returncode:

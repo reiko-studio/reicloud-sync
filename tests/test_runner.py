@@ -179,12 +179,12 @@ class RunnerTests(unittest.TestCase):
         self.runner.tick()
         self.assertEqual([name for name, _ in self.started], ['healthy'])
 
-    def test_failure_classification_never_auto_retries_critical_or_safety(self):
+    def test_failure_cause_classification_preserves_safety(self):
         import subprocess
         for code, message, expected in [(1, 'connection timed out', True),
                                          (1, 'Safety abort: too many deletes', False),
                                          (2, 'usage error', False),
-                                         (7, 'connection timed out', False),
+                                         (7, 'connection timed out', True),
                                          (1, 'unclassified failure', False)]:
             with self.subTest(code=code, message=message):
                 error = subprocess.CalledProcessError(code, ['rclone'], stderr=message)

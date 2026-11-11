@@ -157,8 +157,9 @@ class SyncTests(unittest.TestCase):
         self.assertSuccess('recover', 'test', '--prefer', 'local')
         self.assertSuccess('sync', 'test')
 
-    def test_interrupt_is_persisted_and_not_retried(self):
+    def test_interrupt_preserves_success_and_can_retry_existing_history(self):
         self.initialize()
+        success = self.saved_status()['last_success']
         original = self.run_local
         def interrupt(paths, *args, **kwargs):
             if args[0] == 'bisync':
@@ -166,8 +167,10 @@ class SyncTests(unittest.TestCase):
             return original(paths, *args, **kwargs)
         with patch('reicloud_sync.cli.rclone', side_effect=interrupt):
             self.assertEqual(self.invoke('sync', 'test')[0], 130)
-        self.assertEqual(self.saved_status()['phase'], 'needs_recovery')
-        self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        self.assertEqual(self.saved_status()['phase'], 'retryable_error')
+        self.assertTrue(self.saved_status()['automatic_retry'])
+        self.assertEqual(self.saved_status()['last_success'], success)
+        self.assertSuccess('sync', 'test')
 
     def test_state_is_namespaced_by_configuration(self):
         other = Paths(self.root / 'other-config', self.paths.state, self.paths.cache)

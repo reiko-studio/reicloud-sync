@@ -82,3 +82,34 @@ while True:
                 run_locked(command, dict(os.environ), False, lock.fileno())
         self.assertIn('connection timed out', output.getvalue())
         self.assertIn('connection timed out', failure.exception.stderr)
+
+
+    def test_zero_exit_during_graceful_shutdown_is_still_interrupted(self):
+        ready = self.root / 'transfer-ready'
+        # Both the worker and its child get SIGINT, just as runner.stop sends
+        # it. A child exiting zero must not swallow the worker's interruption.
+        child = """
+import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+Path(sys.argv[1]).touch()
+while True:
+    time.sleep(1)
+"""
+        script = """
+import os, sys
+from reicloud_sync.processes import run_locked
+try:
+    with open(sys.argv[1], 'w') as lock:
+        run_locked([sys.executable, '-c', sys.argv[2], sys.argv[3]],
+                   dict(os.environ), False, lock.fileno())
+except KeyboardInterrupt:
+    sys.exit(130)
+"""
+        process = subprocess.Popen([sys.executable, '-c', script,
+                                    str(self.root / 'transfer-lock'), child, str(ready)],
+                                   start_new_session=True, stderr=subprocess.PIPE)
+        self.addCleanup(self.cleanup_process, process)
+        self.wait_for(ready.exists)
+        os.killpg(process.pid, signal.SIGINT)
+        self.assertEqual(process.wait(timeout=5), 130)

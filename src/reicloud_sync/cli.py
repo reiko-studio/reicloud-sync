@@ -53,7 +53,7 @@ def rclone(paths, *args, capture=False, lock_fd=None):
                     for line in error.stderr.splitlines():
                         recorder.record('rclone', message=sanitize(line))
             raise
-    return run_locked(command, environment, capture, lock_fd, bisync=args[0] == 'bisync')
+    return run_locked(command, environment, capture, lock_fd)
 
 
 
