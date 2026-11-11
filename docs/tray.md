@@ -64,6 +64,8 @@ tool_bin="$(dirname "$(readlink -f "$HOME/.local/bin/reicloud")")"
 
 Check `reicloud doctor` if you use several Python environments. Reinstall
 PySide6 after replacing the rpy tool environment during a later upgrade.
+The status reader follows a stable installed CLI link when available. Relaunch
+the indicator after upgrading to load its updated UI code.
 
 ## Desktop requirements
 

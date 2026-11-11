@@ -178,8 +178,12 @@ reicloud service disable
 ```
 
 Installation enables the systemd user unit for future sessions without starting
-or restarting it. Reinstall and stop/start after changing unit options or moving
-the Python environment. Stop does not disable future startup. No root privileges
+or restarting it. Run service install and restart after changing unit options.
+Installed services
+use the stable CLI launcher, so replacing its tool environment preserves the
+unit's entry point. Development services use their fixed Python interpreter
+and need reinstallation when that environment moves. Stop does not disable
+future startup. No root privileges
 are needed; installation does not change user lingering policy. Logs also appear
 in the user journal. `service path` prints the generated unit path.
 
@@ -311,21 +315,71 @@ Removing credentials disconnects this local setup; it does not remove remote dat
 
 ## Upgrade or roll back
 
-Stop the service with `reicloud service stop`, remove the installed package
-with `rpy tool uninstall reicloud-sync` or `uv tool uninstall reicloud-sync`,
-whichever matches your installation. Install the desired wheel using
-the [installation steps](../README.md#install). Run
-`reicloud service install --watch` and `reicloud service start` from the
-installed command to pick up the new tool environment. Keep the previous
-wheel if you want to roll back.
+Quit the tray indicator if it is running, then stop synchronization before
+replacing the installed package.
 
+```sh
+reicloud service stop
+```
+
+For rpy, replace the tool installation with the desired wheel.
+
+```sh
+rpy tool uninstall reicloud-sync
+rpy tool install ./reicloud_sync-0.1.3-py3-none-any.whl --python python3.14
+```
+
+For uv, replace the tool installation directly.
+
+```sh
+uv tool install --force ./reicloud_sync-0.1.3-py3-none-any.whl --python 3.14
+```
+
+Use the wheel and optional dependencies for your chosen release. Keep the
+previous wheel if you want to roll back.
+
+### Convert an older service once
+
+Earlier units contain an absolute Python path inside the old tool environment.
+After installing the updated wheel, regenerate the unit from the installed
+command. Include any custom jobs/watch options you use.
+
+```sh
+~/.local/bin/reicloud service install --watch
+~/.local/bin/reicloud doctor
+```
+
+For an rpy or uv installation, Service executable should now show the stable
+CLI path, usually `~/.local/bin/reicloud`. Service Python follows that launcher's
+current environment. New units use `Type=exec` so startup reports executable
+failures, and start/restart checks for a missing configured executable or Python.
+
+### Subsequent upgrades
+
+Once the unit uses the stable launcher, ordinary reinstalls can keep that unit.
+Complete any release-specific selection or configuration review, then start
+the service using the newly installed command.
+
+```sh
+~/.local/bin/reicloud service start
+~/.local/bin/reicloud doctor
+~/.local/bin/reicloud status
+```
+
+`reicloud service restart` is also available for an already running service.
+Relaunch the tray from the new installation to use the updated UI. For rpy,
+restore its optional PySide6 dependency following the [tray guide](tray.md).
+
+Development services retain an explicit interpreter when no matching installed
+launcher is available. Their installer warns that replacing or moving that
+environment requires regenerating the unit.
 
 ## Upgrading to 0.1.3
 
 Stop the service before replacing the installed wheel. Use the
-[upgrade procedure](#upgrade-or-roll-back) to select rpy or uv and reinstall the
-service from the new tool environment. Complete the selection review below
-before starting the service. Repeat on each computer.
+[upgrade procedure](#upgrade-or-roll-back) to select rpy or uv and convert an
+older service to the stable launcher. Complete the selection review below before
+starting the service. Repeat on each computer.
 
 Version 0.1.3 adds managed Dropbox exclusions. Previously initialized jobs will
 show `Exclusion changes pending: True`. This is an explicit selection upgrade,
