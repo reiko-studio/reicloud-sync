@@ -115,3 +115,43 @@ class ResilienceTests(unittest.TestCase):
             self.assertEqual(self.invoke('sync', 'test')[0], 1)
         self.assertEqual(self.saved_status()['phase'], 'needs_recovery')
         self.assertFalse(self.saved_status()['automatic_retry'])
+
+    def test_rejected_filename_is_actionable_in_status(self):
+        self.initialize()
+        original = self.run_local
+
+        def reject(paths, *args, **kwargs):
+            if args[0] == 'bisync':
+                raise subprocess.CalledProcessError(
+                    7, ['rclone'], stderr='ERROR : slides/.~talk.pptx: Failed to copy: path/disallowed_name')
+            return original(paths, *args, **kwargs)
+
+        with patch('reicloud_sync.cli.rclone', side_effect=reject):
+            self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        state = self.saved_status()
+        self.assertEqual(state['failure_kind'], 'unsupported_name')
+        self.assertIn('slides/.~talk.pptx', state['error'])
+        self.assertIn('exclusions', state['error'])
+        self.assertFalse(state['automatic_retry'])
+        self.assertEqual(state['last_error'], state['error'])
+        output = self.invoke('status', 'test')[1]
+        self.assertIn('Failure kind: unsupported_name', output)
+        self.assertIn('Rclone exit: 7', output)
+
+    def test_status_summary_redacts_credentials_and_limits_response_size(self):
+        self.initialize()
+        original = self.run_local
+        diagnostic = ('ERROR : access_token=secret\n'
+                      'ERROR : file.txt: ' + 'x' * 5000)
+
+        def fail(paths, *args, **kwargs):
+            if args[0] == 'bisync':
+                raise subprocess.CalledProcessError(7, ['rclone'], stderr=diagnostic)
+            return original(paths, *args, **kwargs)
+
+        with patch('reicloud_sync.cli.rclone', side_effect=fail):
+            self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        state = self.saved_status()
+        self.assertNotIn('secret', str(state))
+        self.assertLessEqual(len(state['diagnostic']), 1000)
+        self.assertIn('file.txt', state['diagnostic'])

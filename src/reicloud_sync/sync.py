@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from .pairs import find_pair, make_pair
 from .logging import get_cli_logger
 from .scheduling import read_schedule, runner_active
 from .exclusions import pending, fingerprint, filter_arguments, selection, managed_patterns
-from .activity import activity_scope
+from .activity import activity_scope, sanitize
 from .initialization import plan_init, create_roots, preview_roots, remote_directory
 
 MARKER = '.reicloud-sync-access'
@@ -176,6 +177,20 @@ def failure_policy(error, *, preflight=False):
     return 'unknown', False
 
 
+def failure_detail(error):
+    """Keep one useful, redacted error line instead of a provider response dump."""
+    text = getattr(error, 'stderr', '') or ''
+    # Prefer the offending path over a final generic "bisync aborted" line.
+    # Never copy the full stderr tail into status.json: it can include tokens,
+    # HTML responses and thousands of file names. Activity logs retain context.
+    lines = re.findall(r'(?m)^.*?\bERROR\s*:\s*(.+)$', text)
+    for line in sorted(lines, key=lambda line: 'failed to copy' not in line.lower()):
+        safe = sanitize(line)
+        if safe != '[redacted credential-related diagnostic]' and not safe.startswith('<'):
+            return safe[:1000]
+    return None
+
+
 def record_failure(directory, state, error, operation, *, preflight=False):
     code = error.returncode if isinstance(error, subprocess.CalledProcessError) else None
     kind, automatic = failure_policy(error, preflight=preflight)
@@ -184,18 +199,38 @@ def record_failure(directory, state, error, operation, *, preflight=False):
     # only when this run used recovery and a paired snapshot is still present.
     resumable = (state.get('recovery_enabled') and history_available(directory / 'bisync'))
     retryable = operation == 'sync' and (preflight or code in (1, 2) or (automatic and resumable))
-    if isinstance(error, ConfigError):
-        message = str(error)
+    automatic = bool(automatic and retryable and (preflight or resumable))
+    detail = failure_detail(error)
+    summaries = {
+        'transient': 'Provider or network request failed.',
+        'source_changed': 'A source directory disappeared during sync.',
+        'unsupported_name': 'The provider rejected a file name.',
+        'interrupted': 'Sync was interrupted before completion.',
+        'safety': 'Sync stopped at a safety check.',
+        'critical': 'Rclone could not complete bisync safely.',
+        'configuration': 'The operation could not run with the current configuration.',
+        'unknown': 'Rclone failed for an unclassified reason.',
+    }
+    message = sanitize(str(error)) if isinstance(error, ConfigError) else summaries[kind]
+    if code is not None:
+        message += f' Rclone exit {code}.'
+    if detail:
+        message += f' {detail}'
+    if automatic:
+        action = 'The runner will retry with saved history and backoff.'
+    elif kind == 'unsupported_name':
+        action = 'Inspect the rejected path and exclusions before retrying or rebuilding history.'
+    elif kind == 'safety' and 'too many deletes' in (getattr(error, 'stderr', '') or '').lower():
+        action = 'Review intended deletions with sync --dry-run --max-delete PERCENT.'
     elif retryable:
-        message = ('Sync did not finish. Inspect diagnostics and retry sync; '
-                   'for intended deletions above the limit, preview with --max-delete PERCENT.')
+        action = 'Inspect diagnostics, fix the cause, then retry sync.'
     else:
-        message = f'Operation failed ({type(error).__name__}); inspect diagnostics before recovery.'
+        action = 'Inspect diagnostics and preview explicit recovery before rebuilding history.'
+    message += ' ' + action
     state.update(phase='retryable_error' if retryable else 'needs_recovery',
                  operation=operation, finished=now(), exit_code=code, error=message,
-                 failure_kind=kind, automatic_retry=bool(automatic and retryable and (preflight or resumable)),
+                 failure_kind=kind, automatic_retry=automatic, diagnostic=detail,
                  last_error=message, last_error_at=now())
-    # Store classification and a safe message, never raw provider diagnostics.
     get_cli_logger().error('%s', message)
     write_state(directory, state)
 
@@ -314,7 +349,7 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                 record_failure(directory, state, error, operation)
                 raise
             state.update(phase='ready', finished=now(), last_success=now(), error=None, exit_code=0,
-                         failure_kind=None, automatic_retry=False)
+                         failure_kind=None, automatic_retry=False, diagnostic=None)
             if operation != 'sync' or selection(pair) or 'filters_hash' in state:
                 state['filters_hash'] = fingerprint(selection(pair))
             write_state(directory, state)

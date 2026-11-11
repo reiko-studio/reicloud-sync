@@ -374,6 +374,9 @@ def main(argv=None):
                           f"\nLast success: {data.get('last_success') or 'never'}"
                           f"\nNext run: {data.get('next_run') or 'not scheduled'}"
                           f"\nConsecutive failures: {data.get('consecutive_failures', 0)}"
+                          f"\nFailure kind: {data.get('failure_kind') or 'none'}"
+                          f"\nRclone exit: {data.get('exit_code') if data.get('exit_code') is not None else 'none'}"
+                          f"\nAutomatic retry: {data.get('automatic_retry', False)}"
                           f"\nError: {data.get('error') or data.get('scheduler_error') or 'none'}"
                           f"\nLast error: {data.get('last_error') or 'none'}")
             return 0
