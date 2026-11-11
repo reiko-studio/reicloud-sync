@@ -9,6 +9,12 @@ rpy env create --python python3.14
 rpy pip install -e .
 ```
 
+For the optional Qt indicator, install the development extra.
+
+```sh
+rpy pip install -e '.[tray]'
+```
+
 ## Tests
 
 ```sh
@@ -25,6 +31,14 @@ The process suite sends real SIGINT to a worker and child, including a child
 that exits zero during graceful shutdown. Provider restrictions use disposable
 local stand-ins. A real Dropbox move during a live transfer and multi-day
 two-PC operation remain deployment checks.
+
+The tray state tests run with the base dependencies. Qt rendering and
+asynchronous polling tests run when PySide6 is installed. Use the offscreen
+platform in headless environments.
+
+```sh
+QT_QPA_PLATFORM=offscreen rpy run python -m unittest discover -s tests -p 'test_tray*.py' -v
+```
 
 ## Build release artifacts
 

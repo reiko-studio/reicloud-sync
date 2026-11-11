@@ -19,6 +19,8 @@ Part of **Reiko Studio**.
   it propagates a large batch of deletions.
 - **See what happened.** Check the last successful sync, follow per-folder logs,
   and opt in to desktop alerts when a sync needs attention.
+- **Optional tray indicator.** See running, idle, syncing and blocked jobs in
+  your desktop panel with the PySide6 status indicator.
 
 ## Provider support
 
@@ -127,6 +129,19 @@ interval, which defaults to five minutes. For a foreground session, use
 See the [service guide](docs/usage.md#runner-and-service) for starting at boot
 and keeping sync running after logout.
 
+## Desktop tray
+
+Install the optional tray dependencies, then run the indicator in your desktop
+session.
+
+```sh
+reicloud tray
+```
+
+The icon and its read-only menu show current status for every job, including
+pending exclusions and errors requiring attention. See the
+[tray guide](docs/tray.md) for rpy, uv and pip installation instructions.
+
 ## Sync a folder outside the workspace
 
 ```sh
@@ -156,6 +171,8 @@ inside their workspaces.
 | Enable desktop alerts | `reicloud notifications on` |
 
 ## Documentation
+
+- [Optional desktop tray](docs/tray.md)
 
 - [Exclusions](docs/usage.md#exclusions)
 - [Sync safety and recovery](docs/usage.md#initialization-and-manual-sync)
