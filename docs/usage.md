@@ -301,8 +301,8 @@ reicloud uninstall --wipe --dry-run
 reicloud uninstall --wipe --yes
 ```
 
-`uninstall` disables/stops and removes only this configuration's managed systemd
-unit. `--wipe` also removes local settings, dedicated rclone credentials, known
+`uninstall` disables/stops and removes this configuration's managed systemd
+unit and removes its managed tray autostart entry. `--wipe` also removes local settings, dedicated rclone credentials, known
 configuration backups and history/log directories provably owned by this profile.
 Review the preview first; destructive wiping requires `--yes`.
 
@@ -368,7 +368,8 @@ the service using the newly installed command.
 
 `reicloud service restart` is also available for an already running service.
 Relaunch the tray from the new installation to use the updated UI. For rpy,
-restore its optional PySide6 dependency following the [tray guide](tray.md).
+include --extra tray in the rpy install command to keep PySide6 available.
+Use reicloud tray enable to relaunch the indicator and retain desktop autostart.
 
 Development services retain an explicit interpreter when no matching installed
 launcher is available. Their installer warns that replacing or moving that

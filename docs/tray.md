@@ -1,17 +1,35 @@
 # Tray status indicator
 
-The optional PySide6 indicator shows sync status in your desktop panel. Start
-it inside your graphical session.
+The optional PySide6 indicator shows sync status in your desktop panel.
+After installing the tray extra and setting up a profile, enable it once.
 
 ```sh
-reicloud tray
+reicloud tray enable
+reicloud tray status
 ```
+
+Enable registers desktop-login autostart and launches the indicator in the
+background when a graphical session is available. The command returns to your
+shell. From a headless session it registers the entry for the next desktop login.
+Use `reicloud tray enable --no-start` to configure future startup only.
 
 It refreshes every two seconds. Hover over the icon for a summary, or open its
 context menu to inspect each job's current state, last success and next run.
 The menu contains status information and a Quit status indicator action.
 The indicator and sync runner are separate processes, so closing the
 indicator leaves background synchronization running.
+
+```sh
+reicloud tray disable
+```
+
+Disable removes future desktop autostart. Close a running indicator through
+Quit status indicator. To launch a temporary background indicator without
+enabling autostart, use `reicloud tray --background`. The existing
+`reicloud tray` command runs it in the foreground.
+
+Only one indicator can own a profile at a time. Repeated manual launches and
+desktop autostart share the same lock and reuse the already running indicator.
 
 ## States
 
@@ -51,30 +69,54 @@ python -m pip install './reicloud_sync-0.1.3-py3-none-any.whl[tray]'
 When replacing an existing tool installation, first follow the
 [upgrade procedure](usage.md#upgrade-or-roll-back) to stop the running service.
 
-### Existing rpy installation
+### rpy installation
 
-rpy currently accepts plain local wheel paths. To add the optional UI to an
-existing rpy installation, install PySide6 in that tool's environment.
+Use rpy's optional extra flag when installing the wheel.
 
 ```sh
-tool_bin="$(dirname "$(readlink -f "$HOME/.local/bin/reicloud")")"
-"$tool_bin/python" -m pip install 'PySide6>=6.10,<7'
-~/.local/bin/reicloud tray
+rpy tool install ./reicloud_sync-0.1.3-py3-none-any.whl --python python3.14 --extra tray
 ```
 
-Check `reicloud doctor` if you use several Python environments. Reinstall
-PySide6 after replacing the rpy tool environment during a later upgrade.
-The status reader follows a stable installed CLI link when available. Relaunch
-the indicator after upgrading to load its updated UI code.
+Confirm `rpy tool install --help` lists `--extra`. Update rpy first
+if the flag is unavailable. Include `--extra tray` when reinstalling or
+upgrading the tool so PySide6 is installed in the replacement environment.
+
+Quit an older running indicator before replacing its package, then relaunch
+with `reicloud tray enable`. The managed autostart entry uses the stable
+installed CLI link when available and survives ordinary tool reinstalls.
+A development launch without a matching installed CLI records its fixed Python
+interpreter and warns that moving the environment requires rerunning enable.
 
 ## Desktop requirements
 
-A graphical session and a desktop tray host are required. Qt supports Linux
-tray hosts through StatusNotifierItem or the X11 tray protocol. Some desktops
-need an extension to provide a tray host. Startup reports an error if no tray
-host is available. Run the indicator as your desktop user.
+A graphical session and a desktop tray host are required to display the icon.
+Qt supports Linux tray hosts through StatusNotifierItem or the X11 tray
+protocol. Some desktops need an extension to provide a tray host.
 
-Launch the indicator separately from the systemd sync service. The current
-release uses manual launch inside the desktop session.
+Desktop autostart writes a profile-specific file below
+`$XDG_CONFIG_HOME/autostart`, defaulting to `~/.config/autostart`.
+The entry preserves the configuration, state and cache locations. It starts the
+Qt process as a desktop application. Startup waits up to 60 seconds for the
+panel's tray host to appear before reporting failure.
 
+Autostart is tied to desktop login. The systemd sync service retains its own
+startup and lingering settings. Enabling the tray does not start the sync daemon.
+
+## Inspection and cleanup
+
+```sh
+reicloud tray status
+reicloud tray status --json
+```
+
+Status reports whether this profile's managed desktop entry exists, whether
+an indicator holds its lock, the entry path and the background launch log path.
+Background launch diagnostics go to that log, with a 1 MiB rotation limit and
+one backup. Desktop-login diagnostics are handled by the desktop session.
+
+Uninstall previews include the managed tray entry and uninstall removes it.
+Quit the indicator before using `uninstall --wipe`. Cleanup preserves
+other profiles' desktop entries and refuses unmanaged files or symlinks.
+
+[Desktop autostart specification](https://specifications.freedesktop.org/autostart/latest/),
 [Qt system tray documentation](https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QSystemTrayIcon.html)

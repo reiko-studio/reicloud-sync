@@ -132,10 +132,11 @@ and keeping sync running after logout.
 ## Desktop tray
 
 Install the optional tray dependencies, then run the indicator in your desktop
-session.
+session, and have it start at future desktop logins.
 
 ```sh
-reicloud tray
+reicloud tray enable
+reicloud tray status
 ```
 
 The icon and its read-only menu show current status for every job, including
