@@ -185,3 +185,16 @@ with tray_lock(Paths.discover(config)):
         self.assertEqual(arguments, ['--config-dir', str(odd.config), 'tray', '--wait-for-tray'])
         self.assertEqual(state, str(odd.state.parent))
         self.assertEqual(cache, str(odd.cache.parent))
+
+    def test_wipe_removes_owned_background_logs_and_preserves_other_profile(self):
+        other = Paths(self.root / 'other', self.paths.state, self.paths.cache)
+        own = log_path(self.paths)
+        other_log = log_path(other)
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text('owned')
+        own.with_suffix('.log.1').write_text('owned backup')
+        other_log.write_text('other profile')
+        uninstall(self.paths, wipe=True, yes=True)
+        self.assertFalse(own.exists())
+        self.assertFalse(own.with_suffix('.log.1').exists())
+        self.assertEqual(other_log.read_text(), 'other profile')

@@ -14,7 +14,7 @@ from .runner import runner_lock
 from .scheduling import runner_lock_path
 from .service import HEADER, unit_path, unit_name, systemctl
 from .sync import state_dir
-from .tray_control import owned_entry, tray_lock, tray_lock_path, active as tray_active
+from .tray_control import owned_entry, tray_lock, tray_lock_path, log_path as tray_log_path, active as tray_active
 
 CONFIG_FILES = ('config.toml', 'pairs.toml', 'rclone.conf', 'notifications.json', 'pairs.lock', 'migration.json')
 
@@ -62,6 +62,9 @@ def plan(paths, *, wipe=False):
         raise ConfigError('Refusing to remove an unmanaged service file.')
     files = [paths.config / name for name in CONFIG_FILES if (paths.config / name).exists() or (paths.config / name).is_symlink()] if wipe else []
     if wipe:
+        tray_log = tray_log_path(paths)
+        files.extend(file for file in (tray_log, tray_log.with_suffix('.log.1'))
+                     if file.exists() or file.is_symlink())
         backups = paths.config / 'backups'
         if backups.is_dir() and not backups.is_symlink():
             for directory in backups.iterdir():

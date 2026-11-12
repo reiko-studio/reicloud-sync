@@ -116,7 +116,8 @@ one backup. Desktop-login diagnostics are handled by the desktop session.
 
 Uninstall previews include the managed tray entry and uninstall removes it.
 Quit the indicator before using `uninstall --wipe`. Cleanup preserves
-other profiles' desktop entries and refuses unmanaged files or symlinks.
+other profiles' desktop entries and refuses unmanaged files or symlinks. Wipe
+also removes this profile's background log and its rotated backup.
 
 [Desktop autostart specification](https://specifications.freedesktop.org/autostart/latest/),
 [Qt system tray documentation](https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QSystemTrayIcon.html)
