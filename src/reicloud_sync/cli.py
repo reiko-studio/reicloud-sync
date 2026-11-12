@@ -108,8 +108,14 @@ def main(argv=None):
     config = commands.add_parser("config", help="Inspect configuration without displaying credentials")
     config.add_argument("action", choices=["paths", "check"])
     config.add_argument("--json", action="store_true")
-    commands.add_parser("tray", help="Show an optional read-only Qt tray indicator",
+    tray = commands.add_parser("tray", help="Show an optional read-only Qt tray indicator",
                         description="Show sync status in the desktop tray. Requires the optional tray extra (PySide6).")
+    tray.add_argument('action', nargs='?', choices=('enable', 'disable', 'status'),
+                      help='Manage optional desktop-login autostart')
+    tray.add_argument('--no-start', action='store_true', help='Enable autostart without launching now')
+    tray.add_argument('--background', action='store_true', help='Launch a detached status indicator')
+    tray.add_argument('--wait-for-tray', action='store_true', help=argparse.SUPPRESS)
+    tray.add_argument('--json', action='store_true', help='Output tray status as JSON')
     commands.add_parser("doctor", help="Check configuration and rclone availability")
     login = commands.add_parser("login", help="Connect Dropbox through rclone's browser OAuth")
     login.add_argument("provider", nargs="?", metavar="REMOTE")
@@ -206,11 +212,34 @@ def main(argv=None):
     paths = Paths.discover(args.config_dir)
     try:
         if args.command == 'tray':
+            from . import tray_control
+            if args.no_start and args.action != 'enable':
+                raise ConfigError('--no-start requires tray enable.')
+            if args.background and (args.action or args.wait_for_tray):
+                raise ConfigError('--background is for standalone tray launch.')
+            if args.wait_for_tray and args.action:
+                raise ConfigError('--wait-for-tray is for standalone tray launch.')
+            if args.json and args.action != 'status':
+                raise ConfigError('--json requires tray status.')
+            if args.action == 'enable':
+                tray_control.enable(paths, start=not args.no_start)
+                return 0
+            if args.action == 'disable':
+                tray_control.disable(paths)
+                return 0
+            if args.action == 'status':
+                result = tray_control.status(paths)
+                print(json.dumps(result, indent=2) if args.json else
+                      '\n'.join(f'{key}: {value}' for key, value in result.items()))
+                return 0
+            if args.background:
+                tray_control.start_background(paths)
+                return 0
             try:
                 from .tray import run_tray
             except ImportError as error:
                 raise ConfigError('The tray requires PySide6. Install the wheel with its [tray] extra. ' + str(error)) from None
-            return run_tray(paths)
+            return run_tray(paths, wait_for_tray=args.wait_for_tray)
         if args.command == "config" and args.action == "paths":
             data = {"config_dir": str(paths.config), "config_file": str(paths.settings),
                     "rclone_config": str(paths.credentials), "state_dir": str(paths.state),

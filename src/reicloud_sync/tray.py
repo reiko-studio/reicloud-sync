@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import sys
+import time
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Qt, QRectF
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap, QPalette
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from .config import ConfigError
 from .logging import get_cli_logger
 from .runtime import current_command
+from .tray_control import tray_lock, TrayAlreadyRunning
 from .tray_status import LABELS, TraySnapshot, summarize
 
 COLORS = {
@@ -171,14 +173,42 @@ class TrayMonitor(QObject):
         self.menu.close()
 
 
-def run_tray(paths):
+def run_tray(paths, *, wait_for_tray=False):
     if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
         raise ConfigError('Run reicloud tray inside a graphical desktop session.')
+    try:
+        with tray_lock(paths):
+            paths.load()
+            return run_event_loop(paths, wait_for_tray=wait_for_tray)
+    except TrayAlreadyRunning:
+        get_cli_logger().info('Tray indicator is already running.')
+        return 0
+
+
+def run_event_loop(paths, *, wait_for_tray=False):
     app = QApplication([sys.argv[0]])
     app.setApplicationName('Reicloud')
     app.setQuitOnLastWindowClosed(False)
-    if not QSystemTrayIcon.isSystemTrayAvailable():
+    host_available = QSystemTrayIcon.isSystemTrayAvailable()
+    if not host_available and not wait_for_tray:
         raise ConfigError('No system tray is available. Enable tray support in your desktop session.')
+    # Desktop panels may appear after XDG autostart launches the application.
+    # Qt adds a visible tray icon when a host appears. Keep its event loop
+    # alive while waiting, with a bound for desktops that have no tray host.
+    host_timer = QTimer(app)
+    deadline = time.monotonic() + 60
+    def check_host():
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            host_timer.stop()
+        elif time.monotonic() >= deadline:
+            get_cli_logger().error('No desktop tray host appeared within 60 seconds.')
+            host_timer.stop()
+            app.exit(1)
+    if wait_for_tray:
+        if not host_available:
+            get_cli_logger().info('Waiting for the desktop tray host to become available.')
+        host_timer.timeout.connect(check_host)
+        host_timer.start(1000)
     monitor = TrayMonitor(paths, app)
     monitor.menu.aboutToShow.connect(monitor.populate_menu)
     app.aboutToQuit.connect(monitor.close)
@@ -193,6 +223,7 @@ def run_tray(paths):
     try:
         return app.exec()
     finally:
+        host_timer.stop()
         monitor.close()
         for sig, handler in previous.items():
             signal.signal(sig, handler)

@@ -82,7 +82,9 @@ class TrayQtTests(unittest.TestCase):
             with patch('reicloud_sync.tray.QApplication', return_value=self.app):
                 with patch('reicloud_sync.tray.QSystemTrayIcon.isSystemTrayAvailable', return_value=False):
                     with self.assertRaisesRegex(ConfigError, 'No system tray'):
-                        run_tray(Paths.discover())
+                        paths = Paths.discover()
+                        paths.initialize()
+                        run_tray(paths)
 
     def test_status_reader_follows_replaced_tool_launcher(self):
         import json
@@ -115,3 +117,40 @@ class TrayQtTests(unittest.TestCase):
             timeout.stop()
             monitor.process.finished.disconnect(loop.quit)
             self.assertEqual(monitor.snapshot.jobs[0].name, expected)
+
+    def test_duplicate_foreground_launch_exits_without_creating_qt_application(self):
+        from reicloud_sync.config import Paths
+        from reicloud_sync.tray import run_tray
+        from reicloud_sync.tray_control import tray_lock
+        paths = Paths.discover()
+        paths.initialize()
+        with patch.dict('os.environ', {'DISPLAY': ':test'}), tray_lock(paths):
+            with patch('reicloud_sync.tray.QApplication') as application:
+                self.assertEqual(run_tray(paths), 0)
+                application.assert_not_called()
+
+    def test_desktop_startup_waits_for_host_and_bounds_missing_host(self):
+        from unittest.mock import MagicMock
+        from reicloud_sync.config import Paths
+        from reicloud_sync.tray import run_event_loop
+
+        for available, elapsed, expected in ((True, 1, 0), (False, 61, 1)):
+            with self.subTest(available=available):
+                app, timer, monitor = MagicMock(), MagicMock(), MagicMock()
+
+                def event_loop():
+                    timer.timeout.connect.call_args.args[0]()
+                    return expected
+
+                app.exec.side_effect = event_loop
+                with patch('reicloud_sync.tray.QApplication', return_value=app), \
+                        patch('reicloud_sync.tray.QTimer', return_value=timer), \
+                        patch('reicloud_sync.tray.TrayMonitor', return_value=monitor), \
+                        patch('reicloud_sync.tray.QSystemTrayIcon.isSystemTrayAvailable', side_effect=[False, available]), \
+                        patch('reicloud_sync.tray.time.monotonic', side_effect=[0, elapsed]):
+                    self.assertEqual(run_event_loop(Paths.discover(), wait_for_tray=True), expected)
+                if available:
+                    app.exit.assert_not_called()
+                else:
+                    app.exit.assert_called_once_with(1)
+                timer.stop.assert_called()
