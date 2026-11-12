@@ -14,7 +14,9 @@ from .runner import runner_lock
 from .scheduling import runner_lock_path
 from .service import HEADER, unit_path, unit_name, systemctl
 from .sync import state_dir
-from .tray_control import owned_entry, tray_lock, tray_lock_path, log_path as tray_log_path, active as tray_active
+from .tray_control import (
+    owned_entry, tray_lock, tray_lock_path, log_path as tray_log_path, active as tray_active,
+)
 
 CONFIG_FILES = ('config.toml', 'pairs.toml', 'rclone.conf', 'notifications.json', 'pairs.lock', 'migration.json')
 

@@ -197,6 +197,7 @@ def run_event_loop(paths, *, wait_for_tray=False):
     # alive while waiting, with a bound for desktops that have no tray host.
     host_timer = QTimer(app)
     deadline = time.monotonic() + 60
+
     def check_host():
         if QSystemTrayIcon.isSystemTrayAvailable():
             host_timer.stop()

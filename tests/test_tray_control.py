@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -198,3 +197,17 @@ with tray_lock(Paths.discover(config)):
         self.assertFalse(own.exists())
         self.assertFalse(own.with_suffix('.log.1').exists())
         self.assertEqual(other_log.read_text(), 'other profile')
+
+    def test_failed_launch_keeps_future_autostart_and_reports_current_failure(self):
+        settings = self.paths.settings.read_bytes()
+        with patch('reicloud_sync.tray_control.require_qt'), \
+                patch.dict(os.environ, {'DISPLAY': ':test'}), \
+                patch('reicloud_sync.tray_control.current_command',
+                      return_value=[sys.executable, '-c', 'raise SystemExit(3)']):
+            code, output = self.invoke('tray', 'enable')
+        self.assertEqual(code, 1, output)
+        self.assertIn('Tray exited during startup', output)
+        self.assertIn(str(log_path(self.paths)), output)
+        self.assertTrue(status(self.paths)['enabled'])
+        self.assertFalse(active(self.paths))
+        self.assertEqual(self.paths.settings.read_bytes(), settings)

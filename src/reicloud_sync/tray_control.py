@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import fcntl
 import importlib.util
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import time
