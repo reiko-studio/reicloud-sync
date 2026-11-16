@@ -163,13 +163,21 @@ def failure_policy(error, *, preflight=False):
               'all files have changed', 'all files were changed',
               'cannot create lock file', 'cannot remove lockfile',
               'error renewing lock file', 'error encoding json to lock file',
-              'integrity', 'out of sync', 'cannot read prior listing')
+              'integrity', 'out of sync', 'cannot read prior listing',
+              'empty prior path1 listing', 'empty prior path2 listing')
     if any(word in text for word in safety):
         return 'safety', False
     if 'path/disallowed_name' in text:
         return 'unsupported_name', False
     if code == 2:
         return 'configuration', False
+    # Bisync can wrap a provider listing failure in fatal exit 7 even when
+    # resilient mode explicitly permits another run with saved history.
+    # Trust that diagnostic after the safety checks above; record_failure
+    # still requires recovery-enabled, paired history before scheduling it.
+    if (not preflight and
+            'bisync aborted. error is retryable without --resync due to --resilient mode.' in text):
+        return 'transient', True
     transient = ('timeout', 'timed out', 'connection', 'network', 'temporary',
                  'temporarily', 'rate limit', 'too many requests', '429',
                  '500 internal server', 'dropbox - 500', 'error (500)',

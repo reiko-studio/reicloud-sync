@@ -420,3 +420,9 @@ The runner retries a missing child directory when recoverable snapshots remain.
 Missing roots, access-marker failures and integrity failures still stop
 automatic retries. A lock from an interrupted run is left for rclone to release
 or expire, with scheduled backoff while it remains valid.
+
+Rclone can report exit 7 for a listing failure while explicitly stating that
+resilient mode permits retrying without resync. Reicloud honors that diagnostic
+when recoverable history remains, even if the provider reports only an
+"unexpected error occurred". Safety checks and unsupported-name failures still
+require attention.

@@ -45,6 +45,33 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual((self.local / 'later.txt').read_text(), 'after server recovered')
         self.assertEqual(self.snapshot(self.local), self.snapshot(self.remote))
 
+    def test_generic_listing_error_honors_resilient_retry(self):
+        self.initialize()
+        success = self.saved_status()['last_success']
+        original = self.run_local
+        diagnostic = (
+            'ERROR : phd/project/.git/info: error reading destination directory: unexpected error occurred\n'
+            'ERROR : Bisync critical error: march failed with 2 error(s): first error: unexpected error occurred\n'
+            'ERROR : Bisync aborted. Error is retryable without --resync due to --resilient mode.')
+
+        def fail_listing(paths, *args, **kwargs):
+            if args[0] == 'bisync':
+                raise subprocess.CalledProcessError(7, ['rclone'], stderr=diagnostic)
+            return original(paths, *args, **kwargs)
+
+        with patch('reicloud_sync.cli.rclone', side_effect=fail_listing):
+            self.assertEqual(self.invoke('sync', 'test')[0], 1)
+        state = self.saved_status()
+        self.assertEqual(state['phase'], 'retryable_error')
+        self.assertTrue(state['automatic_retry'])
+        self.assertEqual(state['last_success'], success)
+        (self.remote / 'later.txt').write_text('provider recovered')
+        self.assertSuccess('sync', 'test')
+        self.assertEqual(self.snapshot(self.local), self.snapshot(self.remote))
+        for call in self.calls:
+            if call[0] == 'bisync' and '--recover' in call:
+                self.assertNotIn('--resync', call)
+
     def test_backup_history_recovers_move_and_preserves_deletions(self):
         self.initialize()
         folder = self.remote / 'old'
@@ -108,7 +135,8 @@ class ResilienceTests(unittest.TestCase):
         def fail_without_history(paths, *args, **kwargs):
             if args[0] == 'bisync':
                 shutil.rmtree(self.directory / 'bisync')
-                raise subprocess.CalledProcessError(7, ['rclone'], stderr='connection timed out')
+                raise subprocess.CalledProcessError(7, ['rclone'], stderr=(
+                    'Bisync aborted. Error is retryable without --resync due to --resilient mode.'))
             return original(paths, *args, **kwargs)
 
         with patch('reicloud_sync.cli.rclone', side_effect=fail_without_history):

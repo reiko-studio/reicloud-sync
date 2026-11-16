@@ -195,6 +195,26 @@ class RunnerTests(unittest.TestCase):
                 error = subprocess.CalledProcessError(code, ['rclone'], stderr=message)
                 self.assertEqual(failure_policy(error)[1], expected)
 
+    def test_resilient_retry_diagnostic_preserves_safety_precedence(self):
+        import subprocess
+        retry = 'Bisync aborted. Error is retryable without --resync due to --resilient mode.'
+        cases = [
+            (7, retry, False, ('transient', True)),
+            (7, 'unexpected error occurred', False, ('critical', False)),
+            (7, retry, True, ('critical', False)),
+            (2, retry, False, ('configuration', False)),
+            (7, 'Safety abort: too many deletes\n' + retry, False, ('safety', False)),
+            (7, 'Access test failed\n' + retry, False, ('safety', False)),
+            (7, 'Cannot read prior listing\n' + retry, False, ('safety', False)),
+            (7, 'Empty prior Path1 listing\n' + retry, False, ('safety', False)),
+            (7, 'Empty prior Path2 listing\n' + retry, False, ('safety', False)),
+            (7, 'path/disallowed_name\n' + retry, False, ('unsupported_name', False)),
+        ]
+        for code, message, preflight, expected in cases:
+            with self.subTest(code=code, message=message, preflight=preflight):
+                error = subprocess.CalledProcessError(code, ['rclone'], stderr=message)
+                self.assertEqual(failure_policy(error, preflight=preflight), expected)
+
     def test_worker_launch_failure_is_not_retried_in_a_busy_loop(self):
         self.pair('launch')
         def fail(*args):
