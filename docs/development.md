@@ -54,3 +54,15 @@ python3.14 -m venv .venv.local.build
 
 Install the resulting wheel into a clean environment, run the CLI outside the
 checkout, and verify the generated service unit before distributing it.
+
+For repeated local wheel testing, run the reinstall script from a desktop terminal:
+
+```sh
+./scripts/reinstall.sh /path/to/reicloud_sync-0.1.3-py3-none-any.whl
+```
+
+It replaces the rpy installation, starts the existing user service, and launches
+the tray. Quit any running tray from its menu beforehand if you want the new
+tray code loaded immediately. Use `--no-tray` for a headless install, or
+`--config-dir DIR` to select a different service profile. The rpy installation
+is shared across profiles, so stop other profiles before replacing it.

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__
+from . import version_description
 from .config import ConfigError, Paths, atomic_text
 from .sync import transfer, status, set_paused
 from .runner import run_forever
@@ -95,7 +95,7 @@ def positive_int(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="reicloud", description=__doc__)
-    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--version", action="version", version=version_description())
     parser.add_argument("--config-dir", help="Override REICLOUD_CONFIG_DIR and the XDG config directory")
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="Create directories and initial configuration")
@@ -478,7 +478,7 @@ def main(argv=None):
         elif args.command == "doctor":
             if paths.settings.exists() or (paths.config / 'migration.json').exists():
                 load_pairs(paths)
-            print(f"Reicloud: {__version__}\nPython: {sys.executable}")
+            print(f"Reicloud: {version_description()}\nPython: {sys.executable}")
             service_command = installed_command(paths)
             if service_command:
                 missing = '' if Path(service_command[0]).is_file() else ' (missing)'
