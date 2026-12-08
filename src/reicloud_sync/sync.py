@@ -253,7 +253,7 @@ def record_failure(directory, state, error, operation, *, preflight=False):
 def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_delete=50):
     logger = get_cli_logger()
     # Hold the config lock while using a pair so remove/add cannot race a transfer.
-    paths.load()
+    config = paths.load()
     with (paths.config / 'pairs.lock').open('a') as config_lock:
         fcntl.flock(config_lock, fcntl.LOCK_SH)
         pair = find_pair(paths, name)
@@ -298,6 +298,10 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                     raise ConfigError('Bisync history is missing. Inspect state and recover explicitly; no automatic resync was attempted.')
             arguments = ['--verbose', '--create-empty-src-dirs',
                          '--conflict-resolve', 'none', '--conflict-loser', 'num', '--max-delete', str(max_delete)]
+            remote_name = pair.remote.partition(':')[0]
+            limit = config.get('remotes', {}).get(remote_name, {}).get('tpslimit', 0)
+            if limit:
+                arguments += ['--tpslimit', str(limit)]
             if operation == 'sync':
                 # Let rclone validate/recover its own snapshots. A bounded lock
                 # lease also allows a killed worker to recover after restart;

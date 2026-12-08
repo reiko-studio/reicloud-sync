@@ -105,6 +105,8 @@ def settings_text(config):
             lines.extend(('', f'[remotes.{json.dumps(name)}]',
                           f'workspace = {json.dumps(remote["workspace"], ensure_ascii=False)}',
                           f'remote_watch = {str(remote.get("remote_watch", False)).lower()}'))
+            if 'tpslimit' in remote:
+                lines.append(f'tpslimit = {remote["tpslimit"]}')
     return '\n'.join(lines) + '\n'
 
 

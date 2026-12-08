@@ -66,6 +66,35 @@ class RunnerTests(unittest.TestCase):
         self.runner.tick()
         self.assertEqual(self.started[-1][0], 'second')
 
+    def test_watcher_changes_during_sync_wait_and_coalesce(self):
+        from unittest.mock import Mock
+
+        pair = self.pair('watched', interval=300)
+        key = str(state_dir(self.paths, pair))
+        self.runner.watcher = local = Mock()
+        self.runner.remote_watcher = remote = Mock()
+        local.drain.return_value = remote.drain.return_value = []
+        remote.health.return_value = 'listening'
+        self.runner.tick()
+
+        self.time = 10
+        local.drain.return_value = remote.drain.return_value = [key]
+        self.runner.tick()
+        local.drain.return_value = remote.drain.return_value = []
+        self.started[0][1].code = 0
+        self.runner.tick()
+
+        self.time = 39
+        remote.drain.return_value = [key]
+        self.runner.tick()
+        remote.drain.return_value = []
+        self.time = 40
+        self.runner.tick()
+        self.assertEqual(len(self.started), 1)
+        self.time = 44
+        self.runner.tick()
+        self.assertEqual(len(self.started), 2)
+
     def test_jobs_limit_and_once_mode(self):
         for name in ('one', 'two', 'three'):
             self.pair(name)

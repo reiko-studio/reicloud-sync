@@ -19,6 +19,8 @@ class JobSummary:
     name: str
     state: str
     details: tuple[str, ...]
+    actions: tuple[str, ...] = ()
+    revision: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,21 @@ def job_summary(row):
     details.append('Last success: ' + str(row.get('last_success') or 'never'))
     if row.get('next_run'):
         details.append('Next run: ' + str(row['next_run']))
-    return JobSummary(row['name'], state, tuple(details))
+    actions = ['logs']
+    if phase != 'invalid' and row.get('active') is False:
+        if row.get('filters_pending') and phase != 'uninitialized':
+            actions.append('exclusions')
+        elif not row.get('paused') and (phase == 'retryable_error'
+                or (phase == 'needs_recovery' and row.get('operation') == 'sync'
+                    and row.get('last_success'))):
+            actions.append('retry')
+        elif phase == 'ready' and not row.get('paused'):
+            actions.append('sync')
+        actions.append('resume' if row.get('paused') else 'pause')
+    revision = (phase, row.get('finished'), row.get('last_success'), row.get('active'),
+                row.get('paused'), row.get('remote'), row.get('local'),
+                tuple(row.get('exclusions', ())), tuple(row.get('managed_exclusions', ())))
+    return JobSummary(row['name'], state, tuple(details), tuple(actions), revision)
 
 
 def summarize(rows):

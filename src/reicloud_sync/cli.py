@@ -108,7 +108,7 @@ def main(argv=None):
     config = commands.add_parser("config", help="Inspect configuration without displaying credentials")
     config.add_argument("action", choices=["paths", "check"])
     config.add_argument("--json", action="store_true")
-    tray = commands.add_parser("tray", help="Show an optional read-only Qt tray indicator",
+    tray = commands.add_parser("tray", help="Show the optional Qt tray status and actions",
                         description="Show sync status in the desktop tray. Requires the optional tray extra (PySide6).")
     tray.add_argument('action', nargs='?', choices=('enable', 'disable', 'status'),
                       help='Manage optional desktop-login autostart')

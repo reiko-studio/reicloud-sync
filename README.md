@@ -139,7 +139,7 @@ reicloud tray enable
 reicloud tray status
 ```
 
-The icon and its read-only menu show current status for every job, including
+The icon and its menu show current status for every job, including
 pending exclusions and errors requiring attention. See the
 [tray guide](docs/tray.md) for rpy, uv and pip installation instructions.
 

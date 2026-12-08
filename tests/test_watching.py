@@ -72,21 +72,21 @@ class WatchSchedulingTests(unittest.TestCase):
         self.started[-1][1].code = 0
         self.runner.tick()
         key = str(state_dir(self.paths, pair))
-        self.time = 10
+        self.time = 35
         watcher.pending.add(key)
         self.runner.tick()
-        self.time = 11
+        self.time = 36
         watcher.pending.add(key)
         self.runner.tick()
-        self.time = 12
+        self.time = 40
         self.runner.tick()
         self.assertEqual(len(self.started), 1)
-        self.time = 13
+        self.time = 41
         self.runner.tick()
         self.assertEqual(len(self.started), 2)
         self.started[-1][1].code = 0
         self.runner.tick()
-        self.time = 313
+        self.time = 341
         self.runner.tick()
         self.assertEqual(len(self.started), 3)
 
@@ -122,6 +122,9 @@ class WatchSchedulingTests(unittest.TestCase):
         self.runner.tick()
         self.time = 10
         self.started[-1][1].code = 0
+        self.runner.tick()
+        self.assertEqual(len(self.started), 1)
+        self.time = 40
         self.runner.tick()
         self.assertEqual(len(self.started), 2)
         self.started[-1][1].code = 0

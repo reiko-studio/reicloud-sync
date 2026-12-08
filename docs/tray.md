@@ -15,7 +15,12 @@ Use `reicloud tray enable --no-start` to configure future startup only.
 
 It refreshes every two seconds. Hover over the icon for a summary, or open its
 context menu to inspect each job's current state, last success and next run.
-The menu contains status information and a Quit status indicator action.
+Click the icon or open its context menu to see actions for each job. You can
+view recent logs, pause or resume a job, or preview a manual sync. When saved
+history may be usable after a failed sync, use **Preview retry**. For pending
+exclusions, choose which side should win and review the dry-run output before
+applying. Transfers require a separate **Apply reviewed changes** click.
+The usual CLI safety checks still apply.
 The indicator and sync runner are separate processes, so closing the
 indicator leaves background synchronization running.
 

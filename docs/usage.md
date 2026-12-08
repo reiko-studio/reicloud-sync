@@ -426,3 +426,13 @@ resilient mode permits retrying without resync. Reicloud honors that diagnostic
 when recoverable history remains, even if the provider reports only an
 "unexpected error occurred". Safety checks and unsupported-name failures still
 require attention.
+
+Watcher-triggered runs wait for five seconds without a new local or remote
+event. After a successful run, queued watcher events also wait for a
+30-second cooldown. Scheduled intervals and failure retries run independently.
+
+To pace bisync HTTP requests, add an optional limit to the existing remote
+table in `config.toml`, for example `tpslimit = 5` under `[remotes.dropbox]`.
+The number is requests per second per bisync process. Omit it or set it to
+zero for rclone's default behavior. This setting does not pace the watcher
+or coordinate request rates across machines.

@@ -38,6 +38,18 @@ class RemoteWatcherTests(unittest.TestCase):
         self.assertFalse(affects(external, 'dropbox', '.reicloud-computers/other/notes/a.txt'))
         self.assertFalse(affects(external, 'drive', '.reicloud-computers/pc/notes/a.txt'))
 
+    def test_filters_excluded_events_but_keeps_moves_and_unknown_patterns(self):
+        from dataclasses import replace
+
+        pair = replace(find_pair(self.paths, 'workspace-dropbox'),
+                       exclusions=('.venv/**', '/private/note.txt', '{one,two}.tmp'))
+        for path in ('.venv/bin/python', 'projects/.venv/lib/file', 'private/note.txt',
+                     'projects/.~scratch'):
+            self.assertFalse(affects(pair, 'dropbox', path), path)
+        for path in ('projects/main.py', 'private', 'projects/private/note.txt',
+                     'projects/.VENV/lib/file', 'one.tmp'):
+            self.assertTrue(affects(pair, 'dropbox', path), path)
+
     def test_supervised_listener_starts_routes_and_stops(self):
         self.paths.settings.write_text(self.paths.settings.read_text().replace('remote_watch = false', 'remote_watch = true'))
         workspace = find_pair(self.paths, 'workspace-dropbox')
@@ -99,10 +111,10 @@ class RemoteSchedulingTests(unittest.TestCase):
         watcher.pending.add(str(state_dir(self.paths, pair)))
         self.time = 3
         self.runner.tick()
-        self.time = 14
+        self.time = 29
         self.runner.tick()
         self.assertEqual(len(self.started), 1)
-        self.time = 15
+        self.time = 30
         self.runner.tick()
         self.assertEqual(len(self.started), 2)
 

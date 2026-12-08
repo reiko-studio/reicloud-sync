@@ -1,15 +1,16 @@
 """Optional Qt status indicator. Synchronization stays in the separate runner."""
 
-import html
 import json
 import os
+import re
 import signal
 import sys
 import time
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Qt, QRectF
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap, QPalette
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPainterPath, QPixmap, QPalette
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QInputDialog, QLabel, QMenu,
+                               QMessageBox, QPlainTextEdit, QSystemTrayIcon, QVBoxLayout)
 
 from .config import ConfigError
 from .logging import get_cli_logger
@@ -80,6 +81,7 @@ class TrayMonitor(QObject):
         color = self.menu.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.Text).name()
         self.menu.setStyleSheet(f'QMenu::item:disabled {{ color: {color}; }}')
         self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self.activated)
         self.icons = {state: status_icon(state) for state in LABELS}
         self.snapshot = None
         self.process = QProcess(self)
@@ -87,6 +89,12 @@ class TrayMonitor(QObject):
         environment.insert('XDG_STATE_HOME', str(paths.state.parent))
         environment.insert('XDG_CACHE_HOME', str(paths.cache.parent))
         self.process.setProcessEnvironment(environment)
+        self.operation = QProcess(self)
+        self.operation.setProcessEnvironment(environment)
+        self.operation.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.operation.finished.connect(self.operation_finished)
+        self.operation.errorOccurred.connect(self.operation_error)
+        self.request = None
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
         self.timeout = QTimer(self)
@@ -108,7 +116,7 @@ class TrayMonitor(QObject):
             if job.state in ('attention', 'retrying', 'warning'):
                 line += ' — ' + job.details[1][:180]
             lines.append(line)
-        self.tray.setToolTip('<qt>' + '<br>'.join(html.escape(line) for line in lines) + '</qt>')
+        self.tray.setToolTip('\n'.join(lines)[:512])
 
         # Rebuild only when data changes, and leave an open menu intact until
         # it closes. Clearing an open QMenu can discard keyboard navigation.
@@ -126,10 +134,102 @@ class TrayMonitor(QObject):
                 # menu within a laptop screen and expose full text on hover.
                 label = detail if len(detail) <= 90 else detail[:87] + '…'
                 action = submenu.addAction(label.replace('&', '&&'))
-                action.setToolTip(html.escape(detail))
+                action.setToolTip(detail)
                 action.setEnabled(False)
+            if job.actions:
+                submenu.addSeparator()
+                labels = {'logs': 'View logs', 'exclusions': 'Review exclusions…',
+                          'retry': 'Preview retry…', 'sync': 'Preview sync…',
+                          'pause': 'Pause', 'resume': 'Resume'}
+                for key in job.actions:
+                    action = submenu.addAction(labels[key], lambda checked=False, job=job, key=key: self.choose(job, key))
+                    action.setEnabled(self.request is None)
         self.menu.addSeparator()
-        self.menu.addAction('Quit status indicator', self.app.quit)
+        self.menu.addAction('Quit status indicator', self.app.quit).setEnabled(self.request is None)
+
+    def activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger and not self.menu.isVisible():
+            self.populate_menu()
+            self.menu.popup(QCursor.pos())
+
+    def current_job(self, job):
+        return next((item for item in self.snapshot.jobs if item.name == job.name), None)
+
+    def choose(self, job, key):
+        current = self.current_job(job)
+        if self.request is not None or current is None or key not in current.actions:
+            return
+        job = current
+        if key == 'exclusions':
+            preference, accepted = QInputDialog.getItem(
+                None, 'Review exclusions', 'Which side should win if versions differ?',
+                ['Choose a side', 'Local', 'Remote'], 0, False)
+            if not accepted or preference == 'Choose a side':
+                return
+            args = ['exclusions', job.name, '--apply', '--prefer', preference.lower()]
+        elif key in ('sync', 'retry'):
+            args = ['sync', job.name] + (['--retry'] if key == 'retry' else [])
+        elif key == 'logs':
+            args = ['logs', job.name, '--lines', '150']
+        else:
+            args = [key, job.name]
+        self.start_operation(job, key, args, preview=key in ('sync', 'retry', 'exclusions'))
+
+    def start_operation(self, job, key, args, *, preview=False):
+        self.request = (job, key, args, preview)
+        self.operation.start(self.command[0], [*self.command[1:], '--config-dir',
+                             str(self.paths.config), *args, *(['--dry-run'] if preview else [])])
+
+    def operation_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.request = None
+            QMessageBox.warning(None, 'Reicloud', 'Could not start the Reicloud command.')
+
+    def operation_finished(self, code, exit_status):
+        if self.request is None:
+            return
+        job, key, args, preview = self.request
+        output = bytes(self.operation.readAllStandardOutput()).decode('utf-8', errors='replace')
+        output = re.sub(r'\x1b\[[0-9;]*m', '', output)
+        success = exit_status == QProcess.ExitStatus.NormalExit and code == 0
+        if preview or key == 'logs' or not success:
+            apply = self.review(job, key, output, preview and success)
+            self.request = None
+            if apply:
+                current = self.current_job(job)
+                if current is None or current.revision != job.revision or key not in current.actions:
+                    QMessageBox.warning(None, 'Reicloud', 'The job changed. Run a fresh preview.')
+                else:
+                    self.start_operation(job, key, args)
+        else:
+            self.request = None
+            self.tray.showMessage('Reicloud', f'{job.name} — {key} completed')
+        self.refresh()
+
+    def review(self, job, key, output, can_apply):
+        dialog = QDialog()
+        dialog.setWindowTitle(f'Reicloud — {job.name}')
+        dialog.resize(740, 480)
+        layout = QVBoxLayout(dialog)
+        if can_apply:
+            note = ('Applying exclusions rebuilds history and can restore or overwrite files.'
+                    if key == 'exclusions' else 'Review transfers and deletions before applying.')
+            label = QLabel(note)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        text = QPlainTextEdit()
+        text.setReadOnly(True)
+        text.setPlainText(output or 'The command produced no output.')
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        if can_apply:
+            apply = buttons.addButton('Apply reviewed changes', QDialogButtonBox.ButtonRole.AcceptRole)
+            apply.clicked.connect(dialog.accept)
+            apply.setAutoDefault(False)
+            buttons.button(QDialogButtonBox.StandardButton.Close).setDefault(True)
+        layout.addWidget(buttons)
+        return dialog.exec() == QDialog.DialogCode.Accepted
 
     def refresh(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:

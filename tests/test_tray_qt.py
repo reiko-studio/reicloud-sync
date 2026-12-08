@@ -52,16 +52,20 @@ class TrayQtTests(unittest.TestCase):
         self.assertEqual(monitor.snapshot.title, 'No sync jobs configured')
         self.assertFalse((monitor.paths.state / 'pairs').exists())
 
-    def test_menu_has_read_only_status_and_quit(self):
+    def test_menu_shows_plain_text_and_contextual_actions(self):
         from reicloud_sync.tray_status import summarize
         monitor = self.monitor()
         monitor.update(summarize([dict(name='notes', phase='ready', runner_active=True,
-                                       filters_pending=True)]))
+                                       active=False, filters_pending=True)]))
         self.assertEqual(monitor.snapshot.state, 'attention')
         actions = monitor.menu.actions()
         self.assertFalse(actions[0].isEnabled())
         details = actions[1].menu().actions()
-        self.assertTrue(all(not action.isEnabled() for action in details))
+        self.assertIn('Review exclusions…', [action.text() for action in details if action.isEnabled()])
+        self.assertNotIn('Preview retry…', [action.text() for action in details])
+        self.assertIn('\n', monitor.tray.toolTip())
+        self.assertNotIn('<qt>', monitor.tray.toolTip())
+        self.assertNotIn('<br>', monitor.tray.toolTip())
         self.assertEqual(actions[-1].text(), 'Quit status indicator')
         self.assertTrue(actions[-1].isEnabled())
 
