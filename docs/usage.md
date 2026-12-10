@@ -98,7 +98,15 @@ The reserved `.reicloud-sync-access` file must remain in both roots.
 The deletion limit is 50% on either side. For intended larger deletions, review
 `sync NAME --dry-run --max-delete 100`, then apply with the same limit. This does
 not reset history or disable access checks. Retryable failures permit another
-sync; critical failures and interruptions require explicit recovery:
+sync. Since 0.1.3, normal syncs use rclone resilience, backup-listing recovery
+and a two-minute renewable lock lease. Interrupted syncs and temporary provider
+failures can retry with backoff when saved snapshots are available. Rclone
+validates those snapshots before proceeding. A successful shutdown alone does
+not update the last-success timestamp.
+
+Status reports the failure category, rclone exit code, automatic retry decision
+and a redacted diagnostic. Safety failures, unsupported filenames and failures
+without usable history require attention. Use explicit recovery when needed.
 
 ```sh
 reicloud recover workspace-dropbox --dry-run --prefer local
@@ -127,8 +135,15 @@ are staged and sync waits for explicit application/rebuilding of selection
 history. Preview competing versions and possible reappearance of deleted files.
 For new pairs, exclusions take effect during initialization.
 
-Managed workspace exclusions are shown separately and cannot be removed. The
-access marker is always included. No user exclusion rules are enabled by default.
+Managed exclusions are shown separately and cannot be removed. Workspace
+jobs exclude `/.reicloud-computers/**`. Dropbox jobs also exclude `~*.tmp`,
+`~$*`, `.~*`, `desktop.ini`, `.dropbox` and `.dropbox.attr` at any depth.
+These provider rules prevent known unsupported temporary files from aborting
+sync. The access marker is always included. User rules are additional to the
+managed rules. Existing files matching exclusions remain in place.
+
+Introducing managed rules changes the selection of an initialized job. Follow
+the [0.1.3 upgrade steps](#upgrading-to-013) before resuming it.
 
 ## Runner and service
 
@@ -163,8 +178,12 @@ reicloud service disable
 ```
 
 Installation enables the systemd user unit for future sessions without starting
-or restarting it. Reinstall and stop/start after changing unit options or moving
-the Python environment. Stop does not disable future startup. No root privileges
+or restarting it. Run service install and restart after changing unit options.
+Installed services
+use the stable CLI launcher, so replacing its tool environment preserves the
+unit's entry point. Development services use their fixed Python interpreter
+and need reinstallation when that environment moves. Stop does not disable
+future startup. No root privileges
 are needed; installation does not change user lingering policy. Logs also appear
 in the user journal. `service path` prints the generated unit path.
 
@@ -282,8 +301,8 @@ reicloud uninstall --wipe --dry-run
 reicloud uninstall --wipe --yes
 ```
 
-`uninstall` disables/stops and removes only this configuration's managed systemd
-unit. `--wipe` also removes local settings, dedicated rclone credentials, known
+`uninstall` disables/stops and removes this configuration's managed systemd
+unit and removes its managed tray autostart entry. `--wipe` also removes local settings, dedicated rclone credentials, known
 configuration backups and history/log directories provably owned by this profile.
 Review the preview first; destructive wiping requires `--yes`.
 
@@ -296,10 +315,124 @@ Removing credentials disconnects this local setup; it does not remove remote dat
 
 ## Upgrade or roll back
 
-Stop the service with `reicloud service stop`, remove the installed package
-with `rpy tool uninstall reicloud-sync` or `uv tool uninstall reicloud-sync`,
-whichever matches your installation. Install the desired wheel using
-the [installation steps](../README.md#install). Run
-`reicloud service install --watch` and `reicloud service start` from the
-installed command to pick up the new tool environment. Keep the previous
-wheel if you want to roll back.
+Quit the tray indicator if it is running, then stop synchronization before
+replacing the installed package.
+
+```sh
+reicloud service stop
+```
+
+For rpy, replace the tool installation with the desired wheel.
+
+```sh
+rpy tool uninstall reicloud-sync
+rpy tool install ./reicloud_sync-0.1.3-py3-none-any.whl --python python3.14
+```
+
+For uv, replace the tool installation directly.
+
+```sh
+uv tool install --force ./reicloud_sync-0.1.3-py3-none-any.whl --python 3.14
+```
+
+Use the wheel and optional dependencies for your chosen release. Keep the
+previous wheel if you want to roll back.
+
+### Convert an older service once
+
+Earlier units contain an absolute Python path inside the old tool environment.
+After installing the updated wheel, regenerate the unit from the installed
+command. Include any custom jobs/watch options you use.
+
+```sh
+~/.local/bin/reicloud service install --watch
+~/.local/bin/reicloud doctor
+```
+
+For an rpy or uv installation, Service executable should now show the stable
+CLI path, usually `~/.local/bin/reicloud`. Service Python follows that launcher's
+current environment. New units use `Type=exec` so startup reports executable
+failures, and start/restart checks for a missing configured executable or Python.
+
+### Subsequent upgrades
+
+Once the unit uses the stable launcher, ordinary reinstalls can keep that unit.
+Complete any release-specific selection or configuration review, then start
+the service using the newly installed command.
+
+```sh
+~/.local/bin/reicloud service start
+~/.local/bin/reicloud doctor
+~/.local/bin/reicloud status
+```
+
+`reicloud service restart` is also available for an already running service.
+Relaunch the tray from the new installation to use the updated UI. For rpy,
+include --extra tray in the rpy install command to keep PySide6 available.
+Use reicloud tray enable to relaunch the indicator and retain desktop autostart.
+
+Development services retain an explicit interpreter when no matching installed
+launcher is available. Their installer warns that replacing or moving that
+environment requires regenerating the unit.
+
+## Upgrading to 0.1.3
+
+Stop the service before replacing the installed wheel. Use the
+[upgrade procedure](#upgrade-or-roll-back) to select rpy or uv and convert an
+older service to the stable launcher. Complete the selection review below before
+starting the service. Repeat on each computer.
+
+Version 0.1.3 adds managed Dropbox exclusions. Previously initialized jobs will
+show `Exclusion changes pending: True`. This is an explicit selection upgrade,
+including jobs with no user exclusions. Inspect and preview each job.
+
+```sh
+reicloud exclusions workspace-dropbox
+reicloud exclusions workspace-dropbox --apply --prefer remote --dry-run
+```
+
+The example chooses remote versions for differing same-path files. Choose
+`--prefer local` if that matches your intended versions. Applying selections
+rebuilds history and combines unique files. It may restore previously deleted
+files. In particular, finish pending moves and preserve old-path remnants
+outside the workspace before applying if they should stay out of the cloud.
+
+After reviewing the preview, apply the same preference and verify a normal
+sync preview before starting the service.
+
+```sh
+reicloud exclusions workspace-dropbox --apply --prefer remote
+reicloud sync workspace-dropbox --dry-run
+reicloud service start
+reicloud status workspace-dropbox
+```
+
+Use `reicloud list` to identify external jobs that also need the selection
+upgrade. Configuration and pair formats remain version 3.
+
+The recovery flags protect future sync runs. Older failures may lack backup
+snapshots. If no selection upgrade is pending, an old failed sync can be
+inspected with `reicloud sync NAME --retry --dry-run`. If the required snapshots
+are missing or invalid, explicit reviewed recovery is still needed.
+
+Moving a remote directory can make a listing stale while it is being applied.
+The runner retries a missing child directory when recoverable snapshots remain.
+Missing roots, access-marker failures and integrity failures still stop
+automatic retries. A lock from an interrupted run is left for rclone to release
+or expire, with scheduled backoff while it remains valid.
+
+Rclone can report exit 7 for a listing failure while explicitly stating that
+resilient mode permits retrying without resync. Reicloud honors that diagnostic
+when recoverable history remains, even if the provider reports only an
+"unexpected error occurred". Safety checks and unsupported-name failures still
+require attention.
+
+Watcher-triggered runs wait for five seconds without a new local or remote
+event. After a successful run, queued watcher events also wait for a
+30-second cooldown. Scheduled intervals and failure retries run independently.
+
+To pace bisync HTTP requests, add an optional limit to the existing remote
+table in `config.toml`, for example `tpslimit = 5` under `[remotes.dropbox]`.
+The number is requests per second per bisync process. Omit it or set it to
+zero for rclone's default behavior. This setting does not pace the watcher
+or coordinate request rates across machines.

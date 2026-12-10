@@ -111,5 +111,14 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(any(key.startswith('RCLONE_') for key in kwargs['env']))
 
 
+    def test_tray_dependency_error_does_not_break_base_cli(self):
+        with patch.dict('sys.modules', {'reicloud_sync.tray': None}):
+            code, output = self.invoke('tray')
+        self.assertEqual(code, 1)
+        self.assertIn('requires PySide6', output)
+        self.assertIn('[tray]', output)
+        self.assertEqual(self.invoke('config', 'paths', '--json')[0], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

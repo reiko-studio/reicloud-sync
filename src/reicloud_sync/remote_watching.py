@@ -1,6 +1,7 @@
 """Supervise rclone Dropbox notifications as hints for the sync scheduler."""
 
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 import json
 import os
 from queue import Empty, Full, Queue
@@ -11,6 +12,7 @@ import threading
 import time
 
 from .config import ConfigError
+from .exclusions import selection
 from .logging import get_cli_logger
 from .pairs import remote_parts
 from .sync import state_dir, MARKER
@@ -33,6 +35,31 @@ def event_path(message):
     return path
 
 
+def certainly_excluded(relative, patterns):
+    """Match a conservative subset of rclone filters for watcher hints."""
+    parts = relative.split('/')
+    for rule in patterns:
+        anchored = rule.startswith('/')
+        pattern = rule.removeprefix('/')
+        if pattern.endswith('/**'):
+            directory = pattern[:-3]
+            # Leave complex glob expressions to rclone during the full scan.
+            if not directory or any(c in directory for c in '*?[]{}\\'):
+                continue
+            prefix = directory.split('/')
+            offsets = (0,) if anchored else range(len(parts))
+            if any(parts[offset:offset + len(prefix)] == prefix
+                   and offset + len(prefix) < len(parts) for offset in offsets):
+                return True
+        elif not any(c in pattern for c in '?[]{}\\') and '**' not in pattern:
+            target = relative if anchored or '/' in pattern else parts[-1]
+            # Single stars cannot cross a slash in rclone patterns.
+            if ('*' not in pattern or '/' not in target) and fnmatchcase(target, pattern):
+                return True
+    return False
+
+
+
 def affects(pair, remote, path):
     if pair.remote.partition(':')[0] != remote:
         return False
@@ -43,7 +70,12 @@ def affects(pair, remote, path):
     if pair.kind == 'workspace' and changed[0] == NAMESPACE:
         return False
     # A deleted ancestor can affect every pair beneath it.
-    return changed[:len(root)] == root or root[:len(changed)] == changed
+    if root[:len(changed)] == changed:
+        return True
+    if changed[:len(root)] != root:
+        return False
+    relative = '/'.join(path.strip('/').split('/')[len(root):])
+    return not certainly_excluded(relative, selection(pair))
 
 
 @dataclass

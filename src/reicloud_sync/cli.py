@@ -12,12 +12,12 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__
+from . import version_description
 from .config import ConfigError, Paths, atomic_text
 from .sync import transfer, status, set_paused
 from .runner import run_forever
 from .processes import run_locked
-from .service import install as install_service, control as control_service, installed_python
+from .service import install as install_service, control as control_service, installed_python, installed_command
 from .logging import get_cli_logger
 from .notifications import enabled as notifications_enabled, configure as configure_notifications, send as send_notification
 from .activity import read_entries, follow, current_recorder, sanitize
@@ -53,7 +53,7 @@ def rclone(paths, *args, capture=False, lock_fd=None):
                     for line in error.stderr.splitlines():
                         recorder.record('rclone', message=sanitize(line))
             raise
-    return run_locked(command, environment, capture, lock_fd, bisync=args[0] == 'bisync')
+    return run_locked(command, environment, capture, lock_fd)
 
 
 
@@ -95,7 +95,7 @@ def positive_int(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="reicloud", description=__doc__)
-    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--version", action="version", version=version_description())
     parser.add_argument("--config-dir", help="Override REICLOUD_CONFIG_DIR and the XDG config directory")
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="Create directories and initial configuration")
@@ -108,6 +108,14 @@ def main(argv=None):
     config = commands.add_parser("config", help="Inspect configuration without displaying credentials")
     config.add_argument("action", choices=["paths", "check"])
     config.add_argument("--json", action="store_true")
+    tray = commands.add_parser("tray", help="Show the optional Qt tray status and actions",
+                        description="Show sync status in the desktop tray. Requires the optional tray extra (PySide6).")
+    tray.add_argument('action', nargs='?', choices=('enable', 'disable', 'status'),
+                      help='Manage optional desktop-login autostart')
+    tray.add_argument('--no-start', action='store_true', help='Enable autostart without launching now')
+    tray.add_argument('--background', action='store_true', help='Launch a detached status indicator')
+    tray.add_argument('--wait-for-tray', action='store_true', help=argparse.SUPPRESS)
+    tray.add_argument('--json', action='store_true', help='Output tray status as JSON')
     commands.add_parser("doctor", help="Check configuration and rclone availability")
     login = commands.add_parser("login", help="Connect Dropbox through rclone's browser OAuth")
     login.add_argument("provider", nargs="?", metavar="REMOTE")
@@ -161,7 +169,7 @@ def main(argv=None):
     installation.add_argument('--dry-run', action='store_true', help='Print unit without writing or enabling it')
     installation.add_argument('--jobs', type=positive_int, default=2)
     installation.add_argument('--watch', action='store_true')
-    for action in ('start', 'stop', 'status', 'path', 'enable', 'disable'):
+    for action in ('start', 'restart', 'stop', 'status', 'path', 'enable', 'disable'):
         actions.add_parser(action)
     for action in ('exclude', 'include'):
         exclusions = commands.add_parser(action, help='Stage an exclusion rule change')
@@ -203,6 +211,35 @@ def main(argv=None):
     logger = get_cli_logger()
     paths = Paths.discover(args.config_dir)
     try:
+        if args.command == 'tray':
+            from . import tray_control
+            if args.no_start and args.action != 'enable':
+                raise ConfigError('--no-start requires tray enable.')
+            if args.background and (args.action or args.wait_for_tray):
+                raise ConfigError('--background is for standalone tray launch.')
+            if args.wait_for_tray and args.action:
+                raise ConfigError('--wait-for-tray is for standalone tray launch.')
+            if args.json and args.action != 'status':
+                raise ConfigError('--json requires tray status.')
+            if args.action == 'enable':
+                tray_control.enable(paths, start=not args.no_start)
+                return 0
+            if args.action == 'disable':
+                tray_control.disable(paths)
+                return 0
+            if args.action == 'status':
+                result = tray_control.status(paths)
+                print(json.dumps(result, indent=2) if args.json else
+                      '\n'.join(f'{key}: {value}' for key, value in result.items()))
+                return 0
+            if args.background:
+                tray_control.start_background(paths)
+                return 0
+            try:
+                from .tray import run_tray
+            except ImportError as error:
+                raise ConfigError('The tray requires PySide6. Install the wheel with its [tray] extra. ' + str(error)) from None
+            return run_tray(paths, wait_for_tray=args.wait_for_tray)
         if args.command == "config" and args.action == "paths":
             data = {"config_dir": str(paths.config), "config_file": str(paths.settings),
                     "rclone_config": str(paths.credentials), "state_dir": str(paths.state),
@@ -374,6 +411,9 @@ def main(argv=None):
                           f"\nLast success: {data.get('last_success') or 'never'}"
                           f"\nNext run: {data.get('next_run') or 'not scheduled'}"
                           f"\nConsecutive failures: {data.get('consecutive_failures', 0)}"
+                          f"\nFailure kind: {data.get('failure_kind') or 'none'}"
+                          f"\nRclone exit: {data.get('exit_code') if data.get('exit_code') is not None else 'none'}"
+                          f"\nAutomatic retry: {data.get('automatic_retry', False)}"
                           f"\nError: {data.get('error') or data.get('scheduler_error') or 'none'}"
                           f"\nLast error: {data.get('last_error') or 'none'}")
             return 0
@@ -438,7 +478,11 @@ def main(argv=None):
         elif args.command == "doctor":
             if paths.settings.exists() or (paths.config / 'migration.json').exists():
                 load_pairs(paths)
-            print(f"Reicloud: {__version__}\nPython: {sys.executable}")
+            print(f"Reicloud: {version_description()}\nPython: {sys.executable}")
+            service_command = installed_command(paths)
+            if service_command:
+                missing = '' if Path(service_command[0]).is_file() else ' (missing)'
+                print(f"Service executable: {service_command[0]}{missing}")
             service_python = installed_python(paths)
             if service_python:
                 suffix = ' (missing)' if not service_python.is_file() else ''
@@ -446,7 +490,7 @@ def main(argv=None):
                 if service_python != Path(sys.executable).absolute():
                     print('Reinstall the service from this installation to switch interpreters.')
             else:
-                print('Service Python: no managed unit found')
+                print('Service Python: unavailable' if service_command else 'Service Python: no managed unit found')
             version = rclone(paths, "version", capture=True).stdout.splitlines()[0]
             print(f"Configuration: {paths.settings}\nEngine: {version}")
             print("Credentials: present" if paths.credentials.is_file() else "Credentials: absent (run reicloud login dropbox)")

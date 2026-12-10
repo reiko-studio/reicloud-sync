@@ -57,7 +57,7 @@ class Runner:
         self.dirty = {}
         self.remote_watcher = remote_watcher
         self.remote_dirty = {}
-        self.remote_cooldown = {}
+        self.watcher_cooldown = {}
 
     def load_schedule(self, key, pair):
         if key in self.loaded:
@@ -74,14 +74,13 @@ class Runner:
 
     def effective_due(self, key):
         due = self.due.get(key, 0)
-        if key in self.dirty and not self.failures.get(key):
-            due = min(due, self.dirty[key])
-        if key in self.remote_dirty and not self.failures.get(key):
-            due = min(due, self.remote_due(key))
+        if not self.failures.get(key) and (key in self.dirty or key in self.remote_dirty):
+            due = min(due, self.watcher_due(key))
         return due
 
-    def remote_due(self, key):
-        return max(self.remote_dirty[key], self.remote_cooldown.get(key, 0))
+    def watcher_due(self, key):
+        return max(self.dirty.get(key, 0), self.remote_dirty.get(key, 0),
+                   self.watcher_cooldown.get(key, 0))
 
     def save_schedule(self, key, pair):
         due = self.effective_due(key) if key in self.due or key in self.dirty or key in self.remote_dirty else None
@@ -113,7 +112,9 @@ class Runner:
             self.failures.pop(key, None)
             self.blocked.pop(key, None)
             self.due[key] = self.clock() + pair.interval
-            self.remote_cooldown[key] = self.clock() + 15
+            # Keep changes observed during the run queued, but let writes
+            # from both sides settle before starting another watcher scan.
+            self.watcher_cooldown[key] = self.clock() + 30
             return
         self.had_failures = True
         state = status(self.paths, pair.name)
@@ -136,10 +137,10 @@ class Runner:
         pairs = load_pairs(self.paths)
         if self.watcher:
             for key in self.watcher.drain():
-                self.dirty[key] = self.clock() + 2
+                self.dirty[key] = self.clock() + 5
         if self.remote_watcher:
             for key in self.remote_watcher.drain():
-                self.remote_dirty[key] = self.clock() + 2
+                self.remote_dirty[key] = self.clock() + 5
         watched = []
         known = {str(state_dir(self.paths, pair)): pair for pair in pairs}
         for key, pair in known.items():
@@ -190,6 +191,12 @@ class Runner:
                     self.failures.pop(key, None)
                     self.due.pop(key, None)
                 if state.get('filters_pending'):
+                    # New managed rules also change the selection. Existing
+                    # baselines need the same deliberate preview/application
+                    # as user rules, and should not stall without an alert.
+                    attention(self.paths, pair, dict(
+                        state, failure_kind='selection_changed',
+                        error='Exclusions changed; preview and apply them before syncing.'))
                     continue
                 if state['active']:
                     watched.append(pair)
@@ -208,7 +215,7 @@ class Runner:
                 if len(self.active) >= self.jobs:
                     continue
                 remote_trigger = (not once and not self.failures.get(key) and key in self.remote_dirty
-                                  and self.remote_due(key) <= self.clock()
+                                  and self.watcher_due(key) <= self.clock()
                                   and self.due.get(key, 0) > self.clock())
                 if remote_trigger:
                     self.logger.info('Starting sync after Dropbox change: %s', pair.name)
@@ -234,7 +241,8 @@ class Runner:
             self.remote_watcher.refresh(watched)
             eligible = {str(state_dir(self.paths, pair)) for pair in watched}
             self.remote_dirty = {key: due for key, due in self.remote_dirty.items() if key in eligible}
-            self.remote_cooldown = {key: due for key, due in self.remote_cooldown.items() if key in known}
+        self.dirty = {key: due for key, due in self.dirty.items() if key in known}
+        self.watcher_cooldown = {key: due for key, due in self.watcher_cooldown.items() if key in known}
         for key, pair in known.items():
             try:
                 self.save_schedule(key, pair)

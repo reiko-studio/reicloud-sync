@@ -8,6 +8,7 @@ from reicloud_sync.config import Paths
 from reicloud_sync.pairs import find_pair
 from reicloud_sync.watching import WatchManager
 from reicloud_sync.sync import state_dir, write_state
+from reicloud_sync.exclusions import fingerprint, selection
 
 
 class WatchTests(unittest.TestCase):
@@ -71,21 +72,21 @@ class WatchSchedulingTests(unittest.TestCase):
         self.started[-1][1].code = 0
         self.runner.tick()
         key = str(state_dir(self.paths, pair))
-        self.time = 10
+        self.time = 35
         watcher.pending.add(key)
         self.runner.tick()
-        self.time = 11
+        self.time = 36
         watcher.pending.add(key)
         self.runner.tick()
-        self.time = 12
+        self.time = 40
         self.runner.tick()
         self.assertEqual(len(self.started), 1)
-        self.time = 13
+        self.time = 41
         self.runner.tick()
         self.assertEqual(len(self.started), 2)
         self.started[-1][1].code = 0
         self.runner.tick()
-        self.time = 313
+        self.time = 341
         self.runner.tick()
         self.assertEqual(len(self.started), 3)
 
@@ -95,6 +96,7 @@ class WatchSchedulingTests(unittest.TestCase):
         self.runner.watcher = watcher
         self.runner.tick()
         write_state(state_dir(self.paths, pair), {'phase': 'retryable_error',
+                    'filters_hash': fingerprint(selection(pair)),
                     'last_success': None, 'automatic_retry': True})
         self.started[-1][1].code = 1
         self.runner.tick()
@@ -120,6 +122,9 @@ class WatchSchedulingTests(unittest.TestCase):
         self.runner.tick()
         self.time = 10
         self.started[-1][1].code = 0
+        self.runner.tick()
+        self.assertEqual(len(self.started), 1)
+        self.time = 40
         self.runner.tick()
         self.assertEqual(len(self.started), 2)
         self.started[-1][1].code = 0

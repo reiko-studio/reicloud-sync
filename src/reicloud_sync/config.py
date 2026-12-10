@@ -82,10 +82,13 @@ class Paths:
                 raise ConfigError('Version 3 requires named remotes without a legacy [dropbox] section.')
             for name, settings in remotes.items():
                 if (not REMOTE_NAME.fullmatch(name) or not isinstance(settings, dict)
-                        or set(settings) - {'workspace', 'remote_watch'}
+                        or set(settings) - {'workspace', 'remote_watch', 'tpslimit'}
                         or not isinstance(settings.get('workspace'), str) or not settings['workspace'].strip()
                         or type(settings.get('remote_watch', False)) is not bool):
                     raise ConfigError(f'Invalid remote definition: {name}')
+                limit = settings.get('tpslimit', 0)
+                if type(limit) not in (int, float) or not 0 <= limit < float('inf'):
+                    raise ConfigError(f'Remote {name}: tpslimit must be a finite non-negative number.')
         return data
 
 

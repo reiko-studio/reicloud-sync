@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from .pairs import find_pair, make_pair
 from .logging import get_cli_logger
 from .scheduling import read_schedule, runner_active
 from .exclusions import pending, fingerprint, filter_arguments, selection, managed_patterns
-from .activity import activity_scope
+from .activity import activity_scope, sanitize
 from .initialization import plan_init, create_roots, preview_roots, remote_directory
 
 MARKER = '.reicloud-sync-access'
@@ -77,6 +78,32 @@ def pair_lock(directory):
         yield stream.fileno()
 
 
+
+def history_available(workdir):
+    """Recognize paired snapshots, leaving their contents for rclone to validate."""
+    # Never turn .lst-err files back into trusted history ourselves. Rclone owns
+    # validation and restoration of its -old backups. Matching stems matters:
+    # a Path1 from one run must not be combined with an unrelated Path2.
+    for suffix in ('.lst', '.lst-old'):
+        for first in workdir.glob(f'*.path1{suffix}'):
+            second = first.with_name(first.name.removesuffix(f'.path1{suffix}') + f'.path2{suffix}')
+            if first.is_file() and second.is_file() and not first.is_symlink() and not second.is_symlink():
+                return True
+    return False
+
+
+def interrupted_state(directory, state):
+    """Resolve an abandoned worker without treating its last attempt as success."""
+    if state['phase'] != 'running':
+        return state
+    resumable = (state.get('operation') == 'sync' and state.get('last_success')
+                 and state.get('recovery_enabled') and history_available(directory / 'bisync'))
+    message = 'Previous sync was interrupted; retrying with saved history.' if resumable else 'Previous operation was interrupted.'
+    return dict(state, phase='retryable_error' if resumable else 'needs_recovery',
+                failure_kind='interrupted', automatic_retry=bool(resumable),
+                error=message, last_error=message)
+
+
 def status(paths, name):
     pair = find_pair(paths, name)
     directory = state_dir(paths, pair)
@@ -90,8 +117,8 @@ def status(paths, name):
                 active = True
     except FileNotFoundError:
         pass
-    if state['phase'] == 'running' and not active:
-        state = dict(state, phase='needs_recovery', error='Previous operation was interrupted.')
+    if not active:
+        state = interrupted_state(directory, state)
     control = read_control(directory)
     schedule = read_schedule(directory)
     running = runner_active(paths)
@@ -119,43 +146,106 @@ def verify_roots(paths, pair, run):
 
 def failure_policy(error, *, preflight=False):
     if isinstance(error, KeyboardInterrupt):
-        return 'interrupted', False
+        return 'interrupted', True
     if not isinstance(error, subprocess.CalledProcessError):
         return 'configuration', False
     code = error.returncode
     text = (error.stderr or '').lower()
-    if code == 7 and not preflight:
-        return 'critical', False
-    safety = ('too many deletes', 'safety abort', 'check-access', 'access health',
-              'all files have changed', 'lock file', 'check-sync', 'integrity')
+    # These must win over network keywords elsewhere in the same diagnostic.
+    # In particular, "Checking access health" is routine INFO output, not a
+    # failed access test. Matching it used to mask the real transfer error.
+    if 'prior lock file found:' in text:
+        # Rclone enforces the lease; we only schedule another attempt. Never
+        # unlink a lock, including one owned by a standalone rclone process.
+        return 'locked', True
+    safety = ('too many deletes', 'safety abort', 'access test failed',
+              'check file check failed', 'failed to find any files named',
+              'all files have changed', 'all files were changed',
+              'cannot create lock file', 'cannot remove lockfile',
+              'error renewing lock file', 'error encoding json to lock file',
+              'integrity', 'out of sync', 'cannot read prior listing',
+              'empty prior path1 listing', 'empty prior path2 listing')
     if any(word in text for word in safety):
         return 'safety', False
+    if 'path/disallowed_name' in text:
+        return 'unsupported_name', False
     if code == 2:
         return 'configuration', False
+    # Bisync can wrap a provider listing failure in fatal exit 7 even when
+    # resilient mode explicitly permits another run with saved history.
+    # Trust that diagnostic after the safety checks above; record_failure
+    # still requires recovery-enabled, paired history before scheduling it.
+    if (not preflight and
+            'bisync aborted. error is retryable without --resync due to --resilient mode.' in text):
+        return 'transient', True
     transient = ('timeout', 'timed out', 'connection', 'network', 'temporary',
                  'temporarily', 'rate limit', 'too many requests', '429',
+                 '500 internal server', 'dropbox - 500', 'error (500)',
                  '502 bad gateway', '503 service', '504 gateway')
-    if (preflight and code == 5) or (code == 1 and any(word in text for word in transient)):
+    if (preflight and code == 5) or any(word in text for word in transient):
         return 'transient', True
+    if not preflight and 'directory not found' in text:
+        return 'source_changed', True
+    if code == 7:
+        return 'critical', False
     return 'unknown', False
+
+
+def failure_detail(error):
+    """Keep one useful, redacted error line instead of a provider response dump."""
+    text = getattr(error, 'stderr', '') or ''
+    # Prefer the offending path over a final generic "bisync aborted" line.
+    # Never copy the full stderr tail into status.json: it can include tokens,
+    # HTML responses and thousands of file names. Activity logs retain context.
+    lines = re.findall(r'(?m)^.*?\bERROR\s*:\s*(.+)$', text)
+    for line in sorted(lines, key=lambda line: 'failed to copy' not in line.lower()):
+        safe = sanitize(line)
+        if safe != '[redacted credential-related diagnostic]' and not safe.startswith('<'):
+            return safe[:1000]
+    return None
 
 
 def record_failure(directory, state, error, operation, *, preflight=False):
     code = error.returncode if isinstance(error, subprocess.CalledProcessError) else None
-    retryable = operation == 'sync' and (preflight or code in (1, 2))
     kind, automatic = failure_policy(error, preflight=preflight)
-    if isinstance(error, ConfigError):
-        message = str(error)
+    # A transient cause alone does not make history trustworthy. In particular
+    # a server error during apply can invalidate the normal snapshots. Retry
+    # only when this run used recovery and a paired snapshot is still present.
+    resumable = (state.get('recovery_enabled') and history_available(directory / 'bisync'))
+    retryable = operation == 'sync' and (preflight or code in (1, 2) or (automatic and resumable))
+    automatic = bool(automatic and retryable and (preflight or resumable))
+    detail = failure_detail(error)
+    summaries = {
+        'transient': 'Provider or network request failed.',
+        'locked': 'Rclone is waiting for an existing bisync lock to expire or be released.',
+        'source_changed': 'A source directory disappeared during sync.',
+        'unsupported_name': 'The provider rejected a file name.',
+        'interrupted': 'Sync was interrupted before completion.',
+        'safety': 'Sync stopped at a safety check.',
+        'critical': 'Rclone could not complete bisync safely.',
+        'configuration': 'The operation could not run with the current configuration.',
+        'unknown': 'Rclone failed for an unclassified reason.',
+    }
+    message = sanitize(str(error)) if isinstance(error, ConfigError) else summaries[kind]
+    if code is not None:
+        message += f' Rclone exit {code}.'
+    if detail:
+        message += f' {detail}'
+    if automatic:
+        action = 'The runner will retry with saved history and backoff.'
+    elif kind == 'unsupported_name':
+        action = 'Inspect the rejected path and exclusions before retrying or rebuilding history.'
+    elif kind == 'safety' and 'too many deletes' in (getattr(error, 'stderr', '') or '').lower():
+        action = 'Review intended deletions with sync --dry-run --max-delete PERCENT.'
     elif retryable:
-        message = ('Sync did not finish. Inspect diagnostics and retry sync; '
-                   'for intended deletions above the limit, preview with --max-delete PERCENT.')
+        action = 'Inspect diagnostics, fix the cause, then retry sync.'
     else:
-        message = f'Operation failed ({type(error).__name__}); inspect diagnostics before recovery.'
+        action = 'Inspect diagnostics and preview explicit recovery before rebuilding history.'
+    message += ' ' + action
     state.update(phase='retryable_error' if retryable else 'needs_recovery',
                  operation=operation, finished=now(), exit_code=code, error=message,
-                 failure_kind=kind, automatic_retry=automatic and retryable,
+                 failure_kind=kind, automatic_retry=automatic, diagnostic=detail,
                  last_error=message, last_error_at=now())
-    # Store classification and a safe message, never raw provider diagnostics.
     get_cli_logger().error('%s', message)
     write_state(directory, state)
 
@@ -163,17 +253,17 @@ def record_failure(directory, state, error, operation, *, preflight=False):
 def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_delete=50):
     logger = get_cli_logger()
     # Hold the config lock while using a pair so remove/add cannot race a transfer.
-    paths.load()
+    config = paths.load()
     with (paths.config / 'pairs.lock').open('a') as config_lock:
         fcntl.flock(config_lock, fcntl.LOCK_SH)
         pair = find_pair(paths, name)
         directory = state_dir(paths, pair)
         with pair_lock(directory) as lock_fd, activity_scope(directory, name, operation, dry_run):
-            state = read_state(directory)
+            state = interrupted_state(directory, read_state(directory))
             if operation == 'sync' and read_control(directory)['paused'] and not dry_run:
                 raise ConfigError(f'Pair {name} is paused. Run reicloud resume {name} first.')
             if pending(pair, state) and operation in ('sync', 'recover'):
-                raise ConfigError(f'Exclusions changed. Preview and apply with reicloud exclusions {name} --apply --prefer local --dry-run.')
+                raise ConfigError(f'Exclusions changed, including any new provider rules. Inspect with reicloud exclusions {name}, then preview with reicloud exclusions {name} --apply --prefer local --dry-run. Rebuilding history combines unique files and may restore deletions; choose the preference deliberately.')
             if operation == 'filters' and state['phase'] == 'uninitialized':
                 raise ConfigError('Pair is uninitialized. Rules will be applied by init.')
             if operation == 'filters' and not pending(pair, state):
@@ -201,13 +291,22 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                 raise
             workdir = directory / 'bisync'
             if operation == 'sync':
-                if not workdir.is_dir() or not list(workdir.glob('*.path1.lst')) or not list(workdir.glob('*.path2.lst')):
+                if not history_available(workdir):
                     if not dry_run:
                         state.update(phase='needs_recovery', error='Bisync history is missing.')
                         write_state(directory, state)
                     raise ConfigError('Bisync history is missing. Inspect state and recover explicitly; no automatic resync was attempted.')
             arguments = ['--verbose', '--create-empty-src-dirs',
                          '--conflict-resolve', 'none', '--conflict-loser', 'num', '--max-delete', str(max_delete)]
+            remote_name = pair.remote.partition(':')[0]
+            limit = config.get('remotes', {}).get(remote_name, {}).get('tpslimit', 0)
+            if limit:
+                arguments += ['--tpslimit', str(limit)]
+            if operation == 'sync':
+                # Let rclone validate/recover its own snapshots. A bounded lock
+                # lease also allows a killed worker to recover after restart;
+                # our inherited flock still prevents live workers overlapping.
+                arguments += ['--resilient', '--recover', '--max-lock', '2m']
             if operation != 'sync':
                 arguments += ['--resync-mode', 'path2' if prefer == 'remote' else 'path1']
                 logger.warning('%s %s: %s; unique files are combined.', operation, name, f'differing files prefer {prefer}' if prefer else 'no conflicting files detected')
@@ -219,6 +318,13 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                     preview = Path(temporary) / 'bisync'
                     if operation == 'sync':
                         shutil.copytree(workdir, preview)
+                        # Rclone's dry run changes the listing basename to
+                        # .lst-dry before looking for -old backups. Adapt only
+                        # this disposable copy so recovery previews can use
+                        # the same baseline as a real retry.
+                        for backup in preview.glob('*.lst-old'):
+                            shutil.copyfile(backup, backup.with_name(
+                                backup.name.removesuffix('-old') + '-dry-old'))
                     else:
                         preview.mkdir()
                     preview_local, preview_remote = preview_roots(pair, init_plan, temporary) if init_plan else (pair.local, pair.remote)
@@ -228,7 +334,8 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                 logger.info('Preview complete. Persistent sync history was not changed.')
                 return
             state = dict(state, phase='running', operation=operation,
-                         started=now(), pair=asdict(pair), error=None, exit_code=None)
+                         started=now(), pair=asdict(pair), error=None, exit_code=None,
+                         recovery_enabled=operation == 'sync')
             write_state(directory, state)
             try:
                 if init_plan:
@@ -261,7 +368,7 @@ def transfer(paths, name, operation, prefer, dry_run, run, *, retry=False, max_d
                 record_failure(directory, state, error, operation)
                 raise
             state.update(phase='ready', finished=now(), last_success=now(), error=None, exit_code=0,
-                         failure_kind=None, automatic_retry=False)
+                         failure_kind=None, automatic_retry=False, diagnostic=None)
             if operation != 'sync' or selection(pair) or 'filters_hash' in state:
                 state['filters_hash'] = fingerprint(selection(pair))
             write_state(directory, state)
